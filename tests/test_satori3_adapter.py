@@ -1,10 +1,11 @@
 """Pass 1. Set DOJO_MODEL_TEST=1 for the DLL and DOJO_CUDA_TEST=1 for hardware parity."""
+from contextlib import contextmanager
 from copy import deepcopy
 import os
 from pathlib import Path
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 from riichienv import ActionType as AT, RiichiEnv
@@ -14,6 +15,7 @@ from backend.ai.satori_actions import decode_actions, resolve_actual, resolve_le
 from backend.ai.satori_batch import RolloutScheduler
 from backend.ai.satori_engine import SatoriModel
 from backend.ai.satori_identity import MODEL_DIR, MODEL_TAG
+from backend.ai.satori_live_runner import live_runner
 from backend.ai.satori_scoring import decision_loss, grade_q, normalize_decision
 from backend.ai.satori_state import PlayerState, visible_event
 
@@ -44,6 +46,87 @@ def _act(kind, tile=None, consumed=(), target=None):
 
 def _obs(*actions):
     return NS(legal_actions=lambda: actions, player_id=0, drawn_tile=18)
+
+
+class RuntimeConfigTests(unittest.TestCase):
+    @patch.dict(os.environ, SATORI_NO_CUDAGRAPH="0")
+    def test_live_capture_and_replay_contexts(self):
+        torch, runner = MagicMock(), MagicMock()
+        torch.testing.assert_close = Mock()
+        cache = runner.cache
+        cache.model.device.type = "cuda"
+        cache.model.dtype = torch.bfloat16
+        cache.position.numel.return_value = 1
+        cache.position.item.side_effect = [0, 1, 1]
+        inference = False
+        captures, replays = [], []
+
+        @contextmanager
+        def inference_mode():
+            nonlocal inference
+            inference = True
+            try:
+                yield
+            finally:
+                inference = False
+
+        @contextmanager
+        def capture(graph, stream):
+            captures.append(inference)
+            graph.replay.side_effect = lambda: replays.append(inference)
+            yield
+
+        torch.inference_mode = inference_mode
+        torch.cuda.graph = capture
+        with patch.dict("sys.modules", torch=torch):
+            live = live_runner(runner)
+            self.assertIsNot(live, runner)
+            self.assertEqual(captures, [False, False])
+            self.assertEqual(replays, [False, False])  # constructor validation
+            live.step_batch([], [])
+            live.step_batch([], [], need_outcome=True)
+            self.assertEqual(replays[2:], [True, True])
+            self.assertFalse(inference)
+
+    @patch("backend.ai.satori_engine.load_bundle")
+    def test_graph_defaults_and_explicit_overrides(self, load):
+        load.return_value.device = "cuda"
+        with SatoriModel(device="cuda") as model:
+            for flag, enabled in [("1", False), (" TRUE ", False), ("Yes", False),
+                                  (" on ", False), ("0", True), ("false", True)]:
+                with self.subTest(flag=flag), patch.dict(os.environ, SATORI_NO_CUDAGRAPH=flag):
+                    if not enabled:
+                        eager = Mock()
+                        with patch.dict("sys.modules", torch=None):
+                            self.assertIs(live_runner(eager), eager)
+                    for override, expected in [(None, enabled), (True, True), (False, False)]:
+                        args = {} if override is None else {"use_cuda_graph": override}
+                        model.create_batch_runner(4, **args)
+                        call = model.engine.create_batch_runner.call_args
+                        self.assertIs(call.kwargs["use_cuda_graph"], expected)
+                        with RolloutScheduler(model, **args) as scheduler:
+                            self.assertIs(scheduler.graph, expected)
+
+    @patch("backend.ai.satori_engine.load_bundle")
+    def test_device_and_pool_defaults(self, load):
+        load.return_value.device = "cpu"
+        for value in ("auto", "CPU", " CUDA ", "Dll"):
+            with patch.dict(os.environ, SATORI_DEVICE=value, SATORI_ENCODE_WORKERS=" 3 "):
+                with SatoriModel() as model, RolloutScheduler(model) as scheduler:
+                    self.assertEqual(load.call_args.kwargs["device"], value.strip().lower())
+                    self.assertEqual(model.hw_profile["encode_workers"], 3)
+                    self.assertEqual(model._encode_pool._max_workers, 3)
+                    self.assertEqual(scheduler._pool._max_workers, 3)
+        with patch.dict(os.environ, SATORI_DEVICE="cuda"), SatoriModel(device="cpu"):
+            self.assertEqual(load.call_args.kwargs["device"], "cpu")
+        with patch("os.cpu_count", return_value=8):
+            for invalid in ("0", "-1", "17", "1.5", "bad"):
+                with patch.dict(os.environ, SATORI_DEVICE="bad", SATORI_ENCODE_WORKERS=invalid):
+                    with self.assertLogs(level="WARNING") as logs, SatoriModel() as model:
+                        self.assertEqual(load.call_args.kwargs["device"], "auto")
+                        self.assertEqual(model.hw_profile["encode_workers"], 6)
+                    self.assertIn("SATORI_DEVICE", str(logs.output))
+                    self.assertIn("SATORI_ENCODE_WORKERS", str(logs.output))
 
 
 class BundleTests(unittest.TestCase):

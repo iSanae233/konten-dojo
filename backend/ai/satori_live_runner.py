@@ -1,18 +1,23 @@
 """Two fixed-address CUDA graphs for one long-lived native Session."""
 import logging
 
+from .satori_config import cuda_graph_enabled
+
 
 def live_runner(runner):
     cache = runner.cache
-    if cache is None:
-        return runner  # DLL
+    if cache is None or not cuda_graph_enabled():
+        return runner
     import torch
 
     model = cache.model
     if model.device.type != "cuda" or model.dtype != torch.bfloat16:
         return runner
     try:
-        with torch.cuda.device(model.device), torch.inference_mode():
+        # PyTorch 2.9 allocates the default generator's seed_extragraph_ and
+        # offset_extragraph_ on first registration. Inference tensors here
+        # would break capture_prologue().fill_() during later rollout capture.
+        with torch.cuda.device(model.device):
             return _LiveRunner(runner, torch)
     except Exception:
         logging.warning("CUDA live graph unavailable, using eager inference", exc_info=True)

@@ -1,4 +1,4 @@
-# <img src="logo.svg" width="26" alt="" /> 魂天道场 v5.3.1 · Windows 新手安装教程
+# <img src="logo.svg" width="26" alt="" /> 魂天道场 v5.3.2 · Windows 新手安装教程
 
 哪怕之前从来没碰过 Python 和命令行也没关系，跟着下面 3 步复制粘贴就能搞定！装完后，你可以用 **本地 AI 道场** 随时练牌，再用 **魂天道场·雀魂助手 v5.1** 复盘自己的雀魂对局。如果哪一步卡住了，不用慌，直接翻到下面的「常见问题」对号入座就行。
 
@@ -148,11 +148,13 @@ py -3.12 -c "import struct; print(struct.calcsize('P') * 8)"
 
 ```powershell
 $env:SATORI_DEVICE = "cpu"
-$env:SATORI_CPU_THREADS = "4"
+$env:SATORI_ENCODE_WORKERS = "4"
 .\启动魂天道场.bat
 ```
 
-设备也可以填 `cuda`；另外 `SATORI_ENCODE_WORKERS` 可限制并行编码线程数，`SATORI_NO_CUDAGRAPH=1` 可关闭 CUDA Graph。
+- `SATORI_DEVICE` 默认 `auto`，优先使用可用的 CUDA。填 `cpu`（或 `dll`）使用 CPU DLL，填 `cuda` 尝试使用 GPU，初始化失败时回退到 CPU。
+- `SATORI_ENCODE_WORKERS` 可设为 `1` 到 `16`，分别设置评分和推演两个编码线程池的线程数。未设置或值无效时按 CPU 核心数自动选择。
+- 遇到 CUDA Graph 报错时，可在启动前执行 `$env:SATORI_NO_CUDAGRAPH = "1"`，关闭全局实时决策和何切推演的 CUDA Graph，仍可使用 GPU。
 
 </details>
 

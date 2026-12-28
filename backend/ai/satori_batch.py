@@ -2,13 +2,13 @@
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager, contextmanager
 from copy import deepcopy
-import os
 from threading import Condition, Event, RLock, Timer, get_ident
 from weakref import finalize
 
 import numpy as np
 
 from .satori_actions import decode_actions, _slot
+from .satori_config import cuda_graph_enabled, encode_workers
 from .satori_state import _parse_event
 from .rollout_bridge import GraphInputs, project
 
@@ -204,7 +204,7 @@ class RolloutScheduler(AbstractContextManager):
     is one MJAI event or a sequence. The returned menu choice is owned by caller.
     Use a context manager so early loop exits release the native resources.
     """
-    def __init__(self, model, max_batch=192, bot=None, use_cuda_graph=True):
+    def __init__(self, model, max_batch=192, bot=None, use_cuda_graph=None):
         if not 4 <= max_batch <= 192 or max_batch % 4:
             raise ValueError("Expected 4..192 rows in complete tables")
         self.model = model
@@ -212,10 +212,9 @@ class RolloutScheduler(AbstractContextManager):
         self.bot = bot or self.engine.bot
         self.cuda = self.engine.device == "cuda"
         self.width = max_batch
-        self.graph = bool(self.cuda and use_cuda_graph)
+        self.graph = self.cuda and cuda_graph_enabled(use_cuda_graph)
         self._lock = getattr(model, "_infer_lock", RLock())
-        self._pool = ThreadPoolExecutor(min(16, max(1, (os.cpu_count() or 2) - 2)),
-                                        thread_name_prefix="satori-project")
+        self._pool = ThreadPoolExecutor(encode_workers(), thread_name_prefix="satori-project")
         self._inputs = None
         self._menus = None
         self._requested = None

@@ -3,7 +3,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 import json
 import math
-import os
 import random
 from threading import RLock
 from weakref import WeakSet
@@ -11,6 +10,7 @@ from weakref import WeakSet
 import numpy as np
 
 from .bundle import load_bundle
+from .satori_config import cuda_graph_enabled, default_device, encode_workers
 from .rollout_bridge import project_puzzle_history, puzzle_event_filter
 from .satori_live_runner import live_runner
 from .satori_identity import DEFAULT_BOT, MODEL_DISPLAY_NAME, MODEL_TAG
@@ -109,17 +109,17 @@ class SatoriModel(AbstractContextManager):
                 cls._instance = cls()
             return cls._instance
 
-    def __init__(self, path=None, device="auto", bot=DEFAULT_BOT):
+    def __init__(self, path=None, device=None, bot=DEFAULT_BOT):
         self._infer_lock = RLock()
         self._closed = False
         self._clients = WeakSet()
         self._idle_sessions = {}
         self._actor_scheduler = None
-        self.engine = load_bundle(path, device=device, bot=bot)
+        self.engine = load_bundle(path, device=default_device() if device is None else device, bot=bot)
         self.bot, self.device = self.engine.bot, self.engine.device
         self.is_cuda = self.device == "cuda"
         self.device_label = "CUDA BF16" if self.is_cuda else "CPU DLL"
-        workers = min(16, max(1, (os.cpu_count() or 2) - 2))
+        workers = encode_workers()
         self.hw_profile = {"batch_rounds": 24 if self.is_cuda else 8,
                            "rollout_chunk_cap": 24 if self.is_cuda else 4,
                            "encode_workers": workers}
@@ -296,11 +296,11 @@ class SatoriModel(AbstractContextManager):
                 result[seat].append(decision)
         return result
 
-    def create_batch_runner(self, max_batch=192, *, use_cuda_graph=True):
+    def create_batch_runner(self, max_batch=192, *, use_cuda_graph=None):
         with self._infer_lock:
             self._check()
             runner = self.engine.create_batch_runner(
-                max_batch=max_batch, bot=self.bot, use_cuda_graph=use_cuda_graph)
+                max_batch=max_batch, bot=self.bot, use_cuda_graph=cuda_graph_enabled(use_cuda_graph))
             if self.is_cuda and max_batch >= 64:
                 runner = CudaBatchRunner(runner)
             self._register(runner)
