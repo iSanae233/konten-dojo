@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/logo.svg" width="54" alt="魂天道场" />
-  <h1>魂天道场 (Konten Dojo) <code>v5.3.2</code></h1>
+  <h1>魂天道场 (Konten Dojo) <code>v5.3.3</code></h1>
   <p>本地日麻决策训练、1v3 人机对弈与雀魂 / 天凤赛后复盘工作台（基于 Satori 3.0）</p>
   <p>
     <strong>简体中文</strong> ·
@@ -14,7 +14,7 @@
 
 魂天道场包含 **本地 AI 道场** 与 **魂天道场·雀魂助手 v5.1**，按顺序完成下面 3 步就能一起用上练牌与赛后复盘。
 
-> **v5.3.2**　修复 N 卡 PyTorch 2.9 环境下先开「全局」后「何切」500 报错；接入 `SATORI_DEVICE`、`SATORI_NO_CUDAGRAPH`、`SATORI_ENCODE_WORKERS` 环境变量。
+> **v5.3.3**　批量 CUDA Graph 捕获异常自动降级 eager 并显式隔离 `inference_mode`；强制 CPU 模式跳过启动预导入 PyTorch；加固修复脚本防覆盖未跟踪文件。
 
 ## 安装与启动（Windows）
 
@@ -118,6 +118,7 @@ py -3.12 -m venv .venv
 
 ## 版本更新记录
 
+- **v5.3.3**：批量 CUDA Graph（何切 / 500 盘推演）捕获遇到可恢复异常时自动降级为 eager 推理，并在持久缓存分配与图捕获入口显式启用 `torch.inference_mode(False)` 防外层误嵌套；设置 `SATORI_DEVICE=cpu` / `dll` 时启动阶段跳过 PyTorch 预导入；加固 `更新失败修复.bat`，避免强检前忽略同名未跟踪冲突文件。
 - **v5.3.2**：修复 N 卡 PyTorch 2.9 环境下先开「全局」后切「何切」报 CUDA Graph `Inplace update to inference tensor outside InferenceMode`（500）的问题；正式接入 `SATORI_DEVICE`、`SATORI_NO_CUDAGRAPH`、`SATORI_ENCODE_WORKERS` 三个环境变量并同步更新新手教程文档。
 - **v5.3.1**：修复雀魂亲家第 1 切（含双立直）打出唯一第 14 张起手牌时因摸切标记冲突导致错题还原报错（`回放到第 2 步 (dahai) 时未匹配到合法动作`）及复盘记入「未计入步数」的问题；同步排查并修复天凤 JSON / XML、历史已存错题集、暗杠/加杠计数与开杠后随机牌山边界、九种九牌目标步回放等同类隐患。
 - **v5.3**：500 盘推演改为独立卡片，按钮、实时进度条与结果原地合一；置顶展示做牌路线、役种与五色结局构成，下方并排局均收支、和牌率、放铳率三列指标，多组对比结果分别缓存互不覆盖。修复副露无役误报听牌，听牌提示、手牌悬停预览、AI 解析与切牌图解统一校验是否有役。何切出题加载中不再锁定下拉框，切换房间、题型或选项数时自动中止旧请求并抢占后端重算；重开页面时题型默认回到「综合演练」。

@@ -69,35 +69,27 @@ if errorlevel 1 (
 )
 
 echo.
-set "STATUS_FILE=%TEMP%\konten-status-%RANDOM%-%RANDOM%.txt"
-git status --porcelain -uno > "%STATUS_FILE%"
-if errorlevel 1 (
-    echo [错误] 无法检查本地修改，已停止修复。请检查 Git 仓库和临时目录权限。
-    goto failed
-)
-for %%F in ("%STATUS_FILE%") do set "STATUS_SIZE=%%~zF"
-del "%STATUS_FILE%"
+rem Back up tracked edits only. Leave untracked and ignored user files in place.
 rem Parse before stash or checkout can replace this running script.
 (
-if not "!STATUS_SIZE!"=="0" (
-    echo       检测到本地修改，正在备份到 Git stash...
-    git stash push -u -m "auto-backup-before-repair"
+git rev-parse --verify HEAD >nul 2>&1
+if not errorlevel 1 (
+    git stash push -m "auto-backup-before-repair"
     if errorlevel 1 (
-        echo [错误] 备份失败，已停止覆盖文件。请先手动备份并检查 git status。
+        echo [错误] 备份失败，已停止修复，请先手动备份并检查 git status。
         goto failed
     )
-    echo       已备份为 auto-backup-before-repair。可用 git stash list 查看，git stash apply 恢复最近的备份。
     git diff --quiet HEAD --
     if errorlevel 1 (
-        echo [错误] 仍有未备份的修改，已停止修复，请先检查 git status。
+        echo [错误] 仍有未备份的修改，已停止修复。
         goto failed
     )
 )
 
-echo       正在同步并补齐程序文件（不删除 .venv / data / replays / models）...
-git checkout -f -B main origin/main
+echo       正在同步程序文件。如有本地修改，可用 git stash list 查看备份。
+git checkout --no-overwrite-ignore -B main origin/main
 if errorlevel 1 (
-    echo [错误] 同步程序文件失败，请关闭正在运行的魂天道场窗口后重试。
+    echo [错误] 同步失败。若 Git 提示本地文件冲突，请先将列出的文件移至仓库外备份后重试。
     goto failed
 )
 

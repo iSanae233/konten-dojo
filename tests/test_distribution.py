@@ -13,9 +13,17 @@ from backend.api.schemas import MajsoulImportJobReq
 
 
 class Distribution(unittest.TestCase):
+    def test_repair_leaves_untracked_and_ignored_files_in_place(self):
+        script = (ROOT / "更新失败修复.bat").read_text(encoding="utf-8")
+        self.assertIn('git stash push -m "auto-backup-before-repair"', script)
+        self.assertNotIn("stash push -u", script)
+        self.assertNotIn("git clean", script)
+        self.assertEqual([line for line in script.splitlines() if line.startswith("git checkout")],
+                         ["git checkout --no-overwrite-ignore -B main origin/main"])
+
     def test_release_identity(self):
         html = index().body.decode()
-        self.assertEqual((APP_VERSION, MODEL_TAG), ("5.3.2", "satori-3.0"))
+        self.assertEqual((APP_VERSION, MODEL_TAG), ("5.3.3", "satori-3.0"))
         self.assertEqual(app.version, APP_VERSION)
         self.assertIn(f"魂天道场 v{APP_VERSION} · {MODEL_DISPLAY_NAME}", html)
         self.assertEqual(MajsoulImportJobReq(model_tag=MODEL_TAG).model_tag, MODEL_TAG)

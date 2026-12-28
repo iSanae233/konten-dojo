@@ -18,13 +18,24 @@ from tests.lesson_fixtures import LESSONS, example
 class StartupContract(unittest.IsolatedAsyncioTestCase):
     async def test_launcher_reaches_uvicorn_before_loading_weights(self):
         from backend import __main__ as launcher
-        with (patch.object(SatoriModel, "get") as get, patch("uvicorn.run") as run,
-              patch.object(launcher.sys, "argv", ["dojo"]), patch.object(launcher, "os") as platform,
-              patch.object(launcher.logging, "getLogger")):
-            platform.name = "posix"
-            launcher.main()
-            get.assert_not_called()
-            run.assert_called_once_with(server.app, host="127.0.0.1", port=8765)
+        for device, skip, expected in (("cpu", "0", False), ("dll", "0", False),
+                                       ("auto", "0", True), ("cuda", "0", True),
+                                       ("cuda", "1", False)):
+            with (self.subTest(device=device, skip=skip),
+                  patch.dict(os.environ, SATORI_DEVICE=device, DOJO_SKIP_WARMUP=skip),
+                  patch.object(SatoriModel, "get") as get, patch("uvicorn.run") as run,
+                  patch.object(launcher.threading, "Thread") as thread,
+                  patch.object(launcher.sys, "argv", ["dojo"]),
+                  patch.object(launcher.logging, "getLogger"), patch("builtins.print")):
+                launcher.main()
+                get.assert_not_called()
+                run.assert_called_once_with(server.app, host="127.0.0.1", port=8765)
+                if expected:
+                    thread.assert_called_once_with(target=launcher._preimport_torch,
+                                                   name="torch-import", daemon=True)
+                    thread.return_value.start.assert_called_once()
+                else:
+                    thread.assert_not_called()
 
     async def test_lifespan_is_nonblocking_and_optional(self):
         with patch.object(server, "get_puzzle_bank") as bank, patch.object(server.threading, "Thread") as thread:

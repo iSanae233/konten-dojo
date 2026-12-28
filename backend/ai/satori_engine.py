@@ -142,8 +142,11 @@ class SatoriModel(AbstractContextManager):
         if session is not None:
             session.runner.resume()
             return session
-        session = self.engine.open_session(seat, bot)
-        if self.is_cuda:
+        if not self.is_cuda:
+            return self.engine.open_session(seat, bot)
+        import torch
+        with torch.inference_mode(False):
+            session = self.engine.open_session(seat, bot)
             session.runner = live_runner(session.runner)
         return session
 
@@ -301,7 +304,7 @@ class SatoriModel(AbstractContextManager):
             self._check()
             runner = self.engine.create_batch_runner(
                 max_batch=max_batch, bot=self.bot, use_cuda_graph=cuda_graph_enabled(use_cuda_graph))
-            if self.is_cuda and max_batch >= 64:
+            if self.is_cuda:
                 runner = CudaBatchRunner(runner)
             self._register(runner)
             return runner

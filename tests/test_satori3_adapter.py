@@ -51,6 +51,7 @@ def _obs(*actions):
 class RuntimeConfigTests(unittest.TestCase):
     @patch.dict(os.environ, SATORI_NO_CUDAGRAPH="0")
     def test_live_capture_and_replay_contexts(self):
+        import torch as runtime
         torch, runner = MagicMock(), MagicMock()
         torch.testing.assert_close = Mock()
         cache = runner.cache
@@ -58,35 +59,27 @@ class RuntimeConfigTests(unittest.TestCase):
         cache.model.dtype = torch.bfloat16
         cache.position.numel.return_value = 1
         cache.position.item.side_effect = [0, 1, 1]
-        inference = False
         captures, replays = [], []
 
         @contextmanager
-        def inference_mode():
-            nonlocal inference
-            inference = True
-            try:
-                yield
-            finally:
-                inference = False
-
-        @contextmanager
         def capture(graph, stream):
-            captures.append(inference)
-            graph.replay.side_effect = lambda: replays.append(inference)
+            captures.append(runtime.is_inference_mode_enabled())
+            graph.replay.side_effect = lambda: replays.append(runtime.is_inference_mode_enabled())
             yield
 
-        torch.inference_mode = inference_mode
+        torch.inference_mode = runtime.inference_mode
         torch.cuda.graph = capture
         with patch.dict("sys.modules", torch=torch):
-            live = live_runner(runner)
+            with runtime.inference_mode():
+                live = live_runner(runner)
+                self.assertTrue(runtime.is_inference_mode_enabled())
             self.assertIsNot(live, runner)
             self.assertEqual(captures, [False, False])
             self.assertEqual(replays, [False, False])  # constructor validation
             live.step_batch([], [])
             live.step_batch([], [], need_outcome=True)
             self.assertEqual(replays[2:], [True, True])
-            self.assertFalse(inference)
+            self.assertFalse(runtime.is_inference_mode_enabled())
 
     @patch("backend.ai.satori_engine.load_bundle")
     def test_graph_defaults_and_explicit_overrides(self, load):
@@ -328,12 +321,68 @@ class StateTests(unittest.TestCase):
 
 
 class SchedulerTests(unittest.TestCase):
+    def test_graph_capture_and_inputs_escape_outer_inference_mode(self):
+        import torch
+        engine = NS(device="cuda", bot="C", create_batch_runner=Mock())
+        runner = engine.create_batch_runner.return_value
+        runner.n = 96
+        def allocate(n):
+            self.assertFalse(torch.is_inference_mode_enabled())
+            return runner
+
+        def graph_inputs(n):
+            self.assertFalse(torch.is_inference_mode_enabled())
+            return Mock(run=Mock(return_value=({}, None)))
+
+        runner.alloc.side_effect = allocate
+        frame = NS(cells=0, mask=0)
+        with (RolloutScheduler(engine, use_cuda_graph=True) as lane,
+              patch("backend.ai.satori_batch.GraphInputs", side_effect=graph_inputs) as inputs,
+              torch.inference_mode()):
+            self.assertIs(lane._allocate_shard(96), runner)
+            engine.create_batch_runner.assert_called_once_with(max_batch=96, bot="C", use_cuda_graph=True)
+            lane._step(runner, [[(False, frame)]], [None], [], [], set())
+            inputs.assert_called_once_with(96)
+            self.assertTrue(torch.is_inference_mode_enabled())
+
+    def test_graph_failure_retries_eager_once_and_stays_eager(self):
+        for error in (RuntimeError("capture failed"), AssertionError("graph validation")):
+            engine = NS(device="cuda", bot="C", create_batch_runner=Mock())
+            failed, eager = Mock(), Mock()
+            failed.alloc.side_effect = error
+            engine.create_batch_runner.side_effect = [failed, eager, eager]
+            with self.subTest(error=error), RolloutScheduler(engine, use_cuda_graph=True) as lane:
+                with self.assertLogs(level="WARNING") as logs:
+                    self.assertIs(lane._allocate_shard(96), eager.alloc.return_value)
+                    lane._allocate_shard(96)
+                failed.close.assert_called_once()
+                self.assertEqual(len(logs.output), 1)
+                self.assertFalse(lane.graph)
+                self.assertEqual([(c.kwargs["max_batch"], c.kwargs["use_cuda_graph"])
+                                  for c in engine.create_batch_runner.call_args_list],
+                                 [(96, True), (96, False), (96, False)])
+
+    def test_graph_fatal_errors_propagate_and_oom_shrinks(self):
+        import torch
+        with RolloutScheduler(NS(device="cuda", bot="C"), use_cuda_graph=True) as lane:
+            for message in ("device-side assert triggered", "illegal memory access"):
+                with patch.object(lane, "_new", side_effect=RuntimeError(message)) as allocate:
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        lane._allocate_shard(96)
+                    allocate.assert_called_once_with(96, True)
+            oom = torch.cuda.OutOfMemoryError("out of memory")
+            with patch.object(lane, "_new", side_effect=[oom, oom, "ok"]) as allocate:
+                self.assertEqual(lane._allocate_shard(96), "ok")
+                self.assertEqual([c.args for c in allocate.call_args_list],
+                                 [(96, True), (96, True), (48, False)])
+                self.assertTrue(lane.graph)
+
     def test_direct_runner_releases_on_error_and_excludes_nested_allocation(self):
         from contextlib import nullcontext
         from backend.ai.satori_batch import CudaBatchRunner
-        a, b = Mock(), Mock()
+        a, b = Mock(max_batch=192), Mock(max_batch=192)
         first, second = CudaBatchRunner(a), CudaBatchRunner(b)
-        with patch.dict("sys.modules", torch=NS(cuda=Mock())), \
+        with patch.dict("sys.modules", torch=NS(cuda=Mock(), inference_mode=nullcontext)), \
                 patch("backend.ai.satori_batch._budget", return_value=nullcontext()):
             self.assertIs(first.alloc(192), first)
             with self.assertRaises(RuntimeError):
@@ -640,18 +689,26 @@ class HardwareTests(unittest.TestCase):
                     self.assertIsNone(s._runner)
 
     @unittest.skipUnless(os.getenv("DOJO_CUDA_TEST") == "1", "host CUDA required")
+    @patch.dict(os.environ, SATORI_NO_CUDAGRAPH="0")
     def test_cuda_bf16_parity_and_graph(self):
         import torch
         env, _ = _deal()
         events = list(env.mjai_log)
         with SatoriModel(device="cpu") as cpu, SatoriModel(device="cuda") as gpu:
             self.assertEqual(gpu.device, "cuda", "unexpected DLL fallback")
-            a, b = cpu.evaluate_history(events, 0), gpu.evaluate_history(events, 0)
+            a = cpu.evaluate_history(events, 0)
+            with torch.inference_mode():
+                b = gpu.evaluate_history(events, 0)
+            live = gpu._idle_sessions[gpu.bot, 0].runner
+            self.assertFalse(live.cache.position.is_inference())
+            live.reset()
             self._compare(a, b, .025)
             self._compare(a, gpu.review_hanchan(events)[0][-1], .025)
             torch.cuda.reset_peak_memory_stats()
             self._rollout(gpu)
-            for tables in (16, 24, 48):
+            with torch.inference_mode():
+                self._rollout(gpu, 16)
+            for tables in (24, 48):
                 self._rollout(gpu, tables)
             peak = torch.cuda.max_memory_reserved()
             print(f"Satori torch peak reserved: {peak / 2**30:.3f} GiB")

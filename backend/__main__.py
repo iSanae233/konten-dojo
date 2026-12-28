@@ -6,6 +6,7 @@ import threading
 import time
 import webbrowser
 from backend.ai.satori_identity import MODEL_DISPLAY_NAME
+from backend.ai.satori_config import default_device
 from backend import APP_VERSION
 
 
@@ -36,7 +37,7 @@ def _open_browser_when_ready(host: str, port: int):
 
 
 def main():
-    if os.getenv("DOJO_SKIP_WARMUP") != "1":
+    if os.getenv("DOJO_SKIP_WARMUP") != "1" and default_device() in ("auto", "cuda"):
         threading.Thread(target=_preimport_torch, name="torch-import", daemon=True).start()
 
     from backend.api.server import app

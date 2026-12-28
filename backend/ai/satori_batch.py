@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager, contextmanager
 from copy import deepcopy
+import logging
 from threading import Condition, Event, RLock, Timer, get_ident
 from weakref import finalize
 
@@ -9,6 +10,7 @@ import numpy as np
 
 from .satori_actions import decode_actions, _slot
 from .satori_config import cuda_graph_enabled, encode_workers
+from .satori_live_runner import fatal_cuda_error
 from .satori_state import _parse_event
 from .rollout_bridge import GraphInputs, project
 
@@ -162,14 +164,19 @@ class CudaBatchRunner:
 
     def _claim(self):
         if self._lease is None:
+            if self._runner.max_batch < 64:
+                # Small prefix runners can coexist with a full rollout.
+                self._lease = finalize(self, self._runner.close)
+                return
             token = object()
             GPU_ROLLOUT_SLOT.acquire(token)
             self._lease = finalize(self, self._release, self._runner, token)
 
     def alloc(self, n=None):
+        import torch
         self._claim()
         try:
-            with _budget(True):
+            with _budget(True), torch.inference_mode(False):
                 self._runner.alloc(n)
             return self
         except BaseException:
@@ -177,11 +184,12 @@ class CudaBatchRunner:
             raise
 
     def iter_batches(self, seats, *, group_size=4, root=None):
+        import torch
         batches = self._runner.iter_batches(seats, group_size=group_size, root=root)
         self._claim()
         try:
             while True:
-                with _budget(True):
+                with _budget(True), torch.inference_mode(False):
                     shard = next(batches, None)
                 if shard is None:
                     break
@@ -238,7 +246,11 @@ class RolloutScheduler(AbstractContextManager):
     def _new(self, n, graph):
         runner = self.engine.create_batch_runner(max_batch=n, bot=self.bot, use_cuda_graph=graph)
         try:
-            return runner.alloc(n)
+            if not self.cuda:
+                return runner.alloc(n)
+            import torch
+            with torch.inference_mode(False):
+                return runner.alloc(n)
         except BaseException:
             runner.close()
             raise
@@ -256,11 +268,19 @@ class RolloutScheduler(AbstractContextManager):
         retry = True
         while True:
             self._check()
+            graph = self.graph and width in (64, 96, 192)
             try:
-                return self._new(width, self.graph and width in (64, 96, 192))
+                return self._new(width, graph)
             except (torch.cuda.OutOfMemoryError, MemoryError):
                 if width == 4 and not retry:
                     raise
+            except (RuntimeError, AssertionError) as exc:
+                if not graph or fatal_cuda_error(exc):
+                    raise
+                logging.warning("CUDA Graph failed at batch width %d, switching this scheduler to eager: %s",
+                                width, exc)
+                self.graph = False
+                continue
             mem.empty_cache()
             if not retry:
                 width = max(4, width // 8 * 4)
@@ -383,7 +403,9 @@ class RolloutScheduler(AbstractContextManager):
             pairs = [(i, k) for i, menu in menus.items() for k in menu] if self._menus is not None else []
             if graph:
                 if self._inputs is None or self._inputs.n != n:
-                    self._inputs = GraphInputs(n)
+                    import torch
+                    with torch.inference_mode(False):
+                        self._inputs = GraphInputs(n)
                 out, index = self._inputs.run(runner, self._cells, self._masks, self._active, reset, pairs)
             elif not self.cuda and self._menus is not None and not self._active.all():
                 # The DLL runner normally clones every idle ring to preserve its

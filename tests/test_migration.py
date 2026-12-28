@@ -139,6 +139,7 @@ class MigrationTests(unittest.TestCase):
                 return mock.Mock(returncode=1, stdout="")
 
             with mock.patch.object(auto_update, "_STAMP_PATH", stamp), \
+                 mock.patch.object(auto_update, "_status"), \
                  mock.patch.object(auto_update, "_run", side_effect=fake_run):
                 self.assertFalse(auto_update.check_git_update())
             self.assertFalse(stamp.exists())

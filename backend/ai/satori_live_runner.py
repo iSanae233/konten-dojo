@@ -4,6 +4,14 @@ import logging
 from .satori_config import cuda_graph_enabled
 
 
+def fatal_cuda_error(exc):
+    message = str(exc).lower()
+    return any(error in message for error in (
+        "device-side assert", "illegal memory access", "misaligned address",
+        "unspecified launch failure", "illegal instruction", "context is destroyed",
+    ))
+
+
 def live_runner(runner):
     cache = runner.cache
     if cache is None or not cuda_graph_enabled():
@@ -17,9 +25,11 @@ def live_runner(runner):
         # PyTorch 2.9 allocates the default generator's seed_extragraph_ and
         # offset_extragraph_ on first registration. Inference tensors here
         # would break capture_prologue().fill_() during later rollout capture.
-        with torch.cuda.device(model.device):
+        with torch.inference_mode(False), torch.cuda.device(model.device):
             return _LiveRunner(runner, torch)
-    except Exception:
+    except Exception as exc:
+        if fatal_cuda_error(exc):
+            raise
         logging.warning("CUDA live graph unavailable, using eager inference", exc_info=True)
         return runner
 
