@@ -16,6 +16,7 @@ from riichienv import ActionType
 from backend.ai.satori_actions import resolve_legal
 from backend.engine.board_utils import find_legal_idx
 from backend.replay.review_paipu import load_paipu_bytes
+from backend.replay.recorded_actions import nine_terminals
 
 
 def paishan_to_wall_ids(ps_str: str) -> List[int]:
@@ -64,7 +65,14 @@ def _find_action_idx_for_ev(obs, ev: dict) -> Optional[Tuple[int, Any]]:
     try:
         action = resolve_legal(ev, obs)
     except ValueError:
-        return None
+        if ev["type"] != "dahai" or "tsumogiri" not in ev or "action_id" in ev:
+            return None
+        # resolve_legal collapses identical physical copies, but rejects
+        # ambiguous hand/draw pairs even when the origin is omitted.
+        try:
+            action = resolve_legal({k: v for k, v in ev.items() if k != "tsumogiri"}, obs)
+        except ValueError:
+            return None
     return find_legal_idx(obs, action), action
 
 
@@ -83,15 +91,11 @@ def _mjai_to_tid(pai: str, used: set) -> int:
         if tid not in used:
             used.add(tid)
             return tid
-        pai = pai[:2]
+        raise ValueError(f"牌山中存在重复赤宝牌：{pai}")
     num, suit = int(pai[0]), pai[1]
     base = suit_base[suit] + (num - 1) * 4
     start_off = 1 if (num == 5 and suit in "mps") else 0
     for off in range(start_off, 4):
-        if (base + off) not in used:
-            used.add(base + off)
-            return base + off
-    for off in range(4):
         if (base + off) not in used:
             used.add(base + off)
             return base + off
@@ -131,7 +135,14 @@ def _synthesize_wall_from_events(rd: dict) -> List[int]:
         wall[dora_slots[dora_idx]] = _mjai_to_tid(dm0, used)
         dora_idx += 1
 
+    # Some MJAI producers include the dealer draw in the starting hand,
+    # sometimes also repeating it as an explicit tsumo.
     draw_cursor = 52
+    if len(tehais[oya]) == 14:
+        first = next((e for e in evs[1:] if e["type"] not in ("none", "dora")), {})
+        if first.get("type") != "tsumo" or first.get("actor") != oya:
+            wall[52] = _mjai_to_tid(tehais[oya][13], used)
+            draw_cursor += 1
     rinshan_cursor = 135
     after_kan = False
     for ev in evs[1:]:
@@ -145,15 +156,19 @@ def _synthesize_wall_from_events(rd: dict) -> List[int]:
             after_kan = True
         elif et == "tsumo":
             pai = ev.get("pai")
+            if rinshan_cursor - draw_cursor < 14:
+                raise ValueError("牌山摸牌数量超限")
+            if after_kan:
+                if rinshan_cursor < 132:
+                    raise ValueError("岭上摸牌数量超限")
+                slot = rinshan_cursor
+                rinshan_cursor -= 1
+                after_kan = False
+            else:
+                slot = draw_cursor
+                draw_cursor += 1
             if pai and pai != "?":
-                if after_kan and rinshan_cursor >= 132:
-                    wall[rinshan_cursor] = _mjai_to_tid(pai, used)
-                    rinshan_cursor -= 1
-                    after_kan = False
-                elif draw_cursor < 122:
-                    wall[draw_cursor] = _mjai_to_tid(pai, used)
-                    draw_cursor += 1
-                    after_kan = False
+                wall[slot] = _mjai_to_tid(pai, used)
 
     rem = [t for t in range(136) if t not in used]
     rng = random.Random(int(rd.get("idx", 0)) * 1009 + 42)
@@ -203,7 +218,7 @@ def build_majsoul_replay_spec(
     oya = _first_int(rd.get("oya"), sk.get("oya"))
     wind = {"E": 0, "S": 1, "W": 2, "N": 3}.get(sk.get("bakaze"))
     round_wind = _first_int(rd.get("round_wind"), rd.get("chang"), wind)
-    scores = [int(x) for x in rd.get("scores_start", [25000, 25000, 25000, 25000])]
+    scores = list(map(int, rd.get("scores_start") or sk.get("scores") or [25000]*4))
     honba = _first_int(rd.get("honba"), rd.get("ben"), sk.get("honba"))
     kyotaku = _first_int(rd.get("kyotaku"), rd.get("liqibang"), sk.get("kyotaku"))
     pov = int(pov_seat) % 4
@@ -223,8 +238,6 @@ def build_majsoul_replay_spec(
 
     stop_idx = max(1, min(int(ev_idx), len(evs)))
     steps: List[Dict[str, int]] = []
-    normal_draws = 0  # count non-rinshan draws after oya's initial 14th tile (index 52)
-    after_kan = False
 
     def _step_pass_all():
         nonlocal obs_map
@@ -246,13 +259,8 @@ def build_majsoul_replay_spec(
         if et == "tsumo":
             if _is_reaction_phase(obs_map):
                 _step_pass_all()
-            if i > 1:
-                if after_kan:
-                    after_kan = False
-                else:
-                    normal_draws += 1
             continue
-        if et in ("reach_accepted", "dora", "end_kyoku", "ryukyoku"):
+        if et in ("reach_accepted", "dora", "none", "end_kyoku", "ryukyoku"):
             continue
         if et == "hora":
             break
@@ -278,18 +286,16 @@ def build_majsoul_replay_spec(
                     acts[p] = pa[1]
         steps.append(sr)
         obs_map = env.step(acts)
-        if et in ("ankan", "kakan", "daiminkan"):
-            after_kan = True
 
     # If the target event at stop_idx is a self-turn decision (dahai/reach/ankan/kakan),
     # make sure any skipped reaction phase right before it is cleared so `pov` is active!
     if stop_idx < len(evs):
         target_ev = evs[stop_idx]
-        if (
-            target_ev.get("type") in ("dahai", "reach", "ankan", "kakan")
-            and int(target_ev.get("actor", -1)) == pov
-            and _is_reaction_phase(obs_map)
-        ):
+        kind = target_ev.get("type")
+        own_turn = kind in ("dahai", "reach", "ankan", "kakan") and target_ev.get("actor") == pov
+        if kind == "ryukyoku" and target_ev.get("actor", pov) == pov:
+            own_turn = nine_terminals(evs, stop_idx)
+        if own_turn and _is_reaction_phase(obs_map):
             _step_pass_all()
 
     if pov not in obs_map:
@@ -297,13 +303,14 @@ def build_majsoul_replay_spec(
 
     final_wall = list(wall)
     if wall_mode == "random":
-        # Indices 0..52 + normal_draws have already been dealt/drawn; 122..135 is dead wall.
-        # Shuffle only the unseen remaining live wall slice!
-        unseen_start = min(53 + normal_draws, 122)
-        if unseen_start < 121:
-            tail = final_wall[unseen_start:122]
+        # The engine draws from both ends. Each rinshan draw moves the
+        # live/dead boundary back one slot. A pass may itself trigger a draw.
+        unseen_start = 136 - len(env.wall) - env.rinshan_draw_count
+        live_end = 122 - env.rinshan_draw_count
+        if unseen_start < live_end - 1:
+            tail = final_wall[unseen_start:live_end]
             random.shuffle(tail)
-            final_wall[unseen_start:122] = tail
+            final_wall[unseen_start:live_end] = tail
 
     init_state = {
         "oya": oya,

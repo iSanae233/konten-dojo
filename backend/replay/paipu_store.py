@@ -19,6 +19,7 @@ from typing import List, Optional, Tuple
 
 from backend import ROOT
 from backend.ai.satori_identity import MODEL_TAG
+from backend.replay.recorded_actions import normalize_events
 
 
 REPLAYS_DIR = ROOT / "data" / "replays"
@@ -436,6 +437,7 @@ def mistake_job(payload):
                 or rd["events"][0]["type"] != "start_kyoku"):
             raise ValueError("错题集题目位置超出牌局范围")
     game = {key: payload[key] for key in ("rounds", "source", "room", "wall_provenance", "is_hanchan")}
+    game["rounds"] = [dict(rd, events=normalize_events(rd["events"])) for rd in rounds]
     return dict(mode="mistakes", game=game, items=items, pov_seat=seat, room=payload["room"],
                 review_seats=review_seats(payload),
                 wall_mode=payload["wall_mode"], player_name=payload["player_name"])

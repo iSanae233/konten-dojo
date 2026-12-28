@@ -323,16 +323,22 @@ def _matches(event, move):
     return True
 
 
-def resolve_actual(event, actions, next_event=None):
+def resolve_actual(event, actions, next_event=None, *, recorded=False):
     """Resolve one recorded action against the decision-time menu, returning its row."""
     if event["type"] == "reach" and not event.get("pai"):
         if not next_event or next_event["type"] != "dahai" or (
                 "actor" in event and next_event.get("actor", event["actor"]) != event["actor"]):
             raise ValueError("Declaration requires the same player's discard")
         event = {**event, **next_event, "type": "reach_dahai"}
-    return _one((a for a in actions if _matches(event, _move(a)) and
-                 ("action_id" not in event or a["action_id"] == event["action_id"])),
-                "matching native action")
+    matches = [a for a in actions if _matches(event, _move(a)) and
+               ("action_id" not in event or a["action_id"] == event["action_id"])]
+    if (recorded and not matches and _kind(event) in ("dahai", "reach_dahai")
+            and "tsumogiri" in event and "action_id" not in event):
+        # Old records may mislabel the origin. Never relax tile color, reach,
+        # actor or an explicit native ID, and never break a tie by menu order.
+        exact_tile = {k: v for k, v in event.items() if k != "tsumogiri"}
+        matches = [a for a in actions if _matches(exact_tile, _move(a))]
+    return _one(matches, "matching native action")
 
 
 def _legal_identity(a, drawn):

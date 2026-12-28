@@ -32,6 +32,7 @@ from typing import List, Optional, Tuple
 from backend.ai.satori_state import TurnCounter
 from backend.ai.satori_scoring import decision_eligible, weighted_loss
 from backend.ai.satori_actions import menu_label
+from backend.replay.recorded_actions import nine_terminals, normalize_events
 from backend.engine.board_utils import (
     aggregate_game_luck,
     compute_kyoku_luck,
@@ -47,7 +48,6 @@ from backend.ai.satori_engine import (
     SatoriModel,
     grade_q,
     TILE_NAMES_37,
-    mjai_to_deaka,
     tile136_to_mjai,
 )
 
@@ -164,24 +164,37 @@ def _convert_majsoul(data: dict) -> dict:
         if 0 <= s < 4:
             final_scores[s] = int(fr.get("partPoint1", 25000))
 
-    paishan_list = [
-        (a.get("data") or {}).get("paishan", "")
+    starts = [
+        a.get("data") or {}
         for a in (data.get("actions") or [])
         if a.get("type") == "RecordNewRound"
     ]
     rounds_out = []
-    for rd in data.get("rounds") or []:
-        ridx = int(rd.get("index", 0))
-        if ridx == 0:
-            continue
-        ps_str = rd.get("paishan") or (paishan_list[len(rounds_out)] if len(rounds_out) < len(paishan_list) else "")
-        chang = int(rd.get("chang", 0))
-        ju = int(rd.get("ju", 0))
-        ben = int(rd.get("ben", 0))
-        liqibang = int(rd.get("liqibang", 0))
-        scores_start = [int(x) for x in (rd.get("scoresStart") or [25000, 25000, 25000, 25000])]
-        doras_start = [ms_to_mjai(t) for t in (rd.get("dorasStart") or ["1m"])]
-        init_hands = [[ms_to_mjai(t) for t in h] for h in (rd.get("initialHands") or [])]
+    # The exporter can include an index-0 preamble. Some older exports
+    # instead number real hands from zero. Count only actual round starts.
+    rounds = [r for r in data.get("rounds") or [] if any(r.get("initialHands") or [])
+              or any(e.get("type") == "RecordNewRound" for e in r.get("events") or [])
+              or int(r.get("index", 0)) != 0]
+    for pos, rd in enumerate(rounds):
+        ridx = int(rd.get("index", pos + 1))
+        local = next((e.get("data") or {} for e in rd.get("events") or []
+                      if e.get("type") == "RecordNewRound"), {})
+        fallback = starts[pos] if len(starts) == len(rounds) else {}
+        if any(k in fallback and int(fallback[k]) != int(rd.get(k, local.get(k, fallback[k])))
+               for k in ("chang", "ju", "ben")):
+            fallback = {}
+        start = {**fallback, **local}
+        ps_str = rd.get("paishan") or local.get("paishan") or fallback.get("paishan", "")
+        chang, ju, ben, liqibang = (int(rd.get(k, start.get(k, 0))) for k in ("chang", "ju", "ben", "liqibang"))
+        scores_start = list(map(int, rd.get("scoresStart") or start.get("scores") or [25000]*4))
+        markers = rd.get("dorasStart") or start.get("doras") or [start.get("dora") or "1m"]
+        doras_start = list(map(ms_to_mjai, markers))
+        raw_hands = rd.get("initialHands") or []
+        if not any(raw_hands):
+            raw_hands = [start.get(f"tiles{s}", []) for s in range(4)]
+        init_hands = [list(map(ms_to_mjai, h)) for h in raw_hands]
+        if len(init_hands) != 4 or not all(init_hands):
+            raise ValueError("雀魂四麻牌谱缺少四家起手牌")
         oya = ju % 4
 
         first_tsumo = None
@@ -194,7 +207,7 @@ def _convert_majsoul(data: dict) -> dict:
 
         mjai_evs: List[dict] = [{
             "type": "start_kyoku",
-            "bakaze": "E" if chang == 0 else ("S" if chang == 1 else "W"),
+            "bakaze": "ESWN"[chang % 4],
             "dora_marker": doras_start[0],
             "kyoku": ju + 1,
             "honba": ben,
@@ -206,8 +219,6 @@ def _convert_majsoul(data: dict) -> dict:
         if first_tsumo is not None:
             mjai_evs.append({"type": "tsumo", "actor": oya, "pai": first_tsumo})
 
-        hands = [list(h) for h in init_hands]
-        pon_melds: List[dict] = [{}, {}, {}, {}]
         emitted_doras = list(doras_start)
         pending_reach = None
         last_discard_seat = None
@@ -218,8 +229,10 @@ def _convert_majsoul(data: dict) -> dict:
         for ev in rd.get("events") or []:
             et = ev.get("type")
             d = ev.get("data") or {}
-            if pending_reach is not None and et != "RecordHule":
-                mjai_evs.append({"type": "reach_accepted", "actor": pending_reach})
+            if pending_reach is not None and et in ("RecordDealTile", "RecordChiPengGang", "RecordNoTile",
+                                                    "RecordLiuJu", "RecordHule"):
+                if et != "RecordHule" and not (et == "RecordLiuJu" and int(d.get("type", 0)) == 5):
+                    mjai_evs.append({"type": "reach_accepted", "actor": pending_reach})
                 pending_reach = None
 
             if et == "RecordDealTile":
@@ -230,7 +243,6 @@ def _convert_majsoul(data: dict) -> dict:
                     for dm in nd[len(emitted_doras):]:
                         mjai_evs.append({"type": "dora", "dora_marker": dm})
                     emitted_doras = nd
-                hands[s].append(tile)
                 mjai_evs.append({"type": "tsumo", "actor": s, "pai": tile})
 
             elif et == "RecordDiscardTile":
@@ -240,8 +252,6 @@ def _convert_majsoul(data: dict) -> dict:
                 if is_liqi:
                     mjai_evs.append({"type": "reach", "actor": s})
                     pending_reach = s
-                if tile in hands[s]:
-                    hands[s].remove(tile)
                 mjai_evs.append({"type": "dahai", "actor": s, "pai": tile, "tsumogiri": bool(d.get("moqie"))})
                 nd = [ms_to_mjai(x) for x in (d.get("doras") or [])]
                 if len(nd) > len(emitted_doras):
@@ -258,41 +268,32 @@ def _convert_majsoul(data: dict) -> dict:
                 pai = None
                 target = last_discard_seat if last_discard_seat is not None else ((s + 3) % 4)
                 consumed = []
-                for t, f in zip(tiles, froms):
+                if not froms and last_discard_seat is not None:
+                    last = next((e["pai"] for e in reversed(mjai_evs) if e["type"] == "dahai"), None)
+                    if last not in tiles:
+                        raise ValueError("雀魂鸣牌与上一张弃牌不符")
+                    froms = [s] * len(tiles)
+                    froms[tiles.index(last)] = target
+                for t, f in zip(tiles, map(int, froms), strict=True):
                     if f != s and pai is None:
                         pai = t
                         target = int(f)
                     else:
                         consumed.append(t)
-                        if t in hands[s]:
-                            hands[s].remove(t)
+                if pai is None:
+                    raise ValueError("雀魂鸣牌缺少来源牌")
                 op_name = {0: "chi", 1: "pon", 2: "daiminkan"}.get(op, "pon")
-                if op_name == "pon" and pai is not None:
-                    pon_melds[s][mjai_to_deaka(pai)] = [pai] + list(consumed)
                 mjai_evs.append({"type": op_name, "actor": s, "target": target, "pai": pai, "consumed": consumed})
 
             elif et == "RecordAnGangAddGang":
                 s = int(d.get("seat", 0))
                 op = int(d.get("type", 3))
                 tile = ms_to_mjai(d.get("tiles", ""))
+                last_discard_seat = s  # includes robbing a concealed kan
                 if op == 2:
-                    if tile in hands[s]:
-                        hands[s].remove(tile)
-                    base = mjai_to_deaka(tile)
-                    prev_pon = pon_melds[s].pop(base, None)
-                    kakan_consumed = prev_pon if (prev_pon and len(prev_pon) == 3) else [base, base, base]
-                    mjai_evs.append({"type": "kakan", "actor": s, "pai": tile, "consumed": kakan_consumed})
-                    last_discard_seat = s
+                    mjai_evs.append({"type": "kakan", "actor": s, "pai": tile})
                 else:
-                    base = mjai_to_deaka(tile)
-                    consumed = []
-                    for th in list(hands[s]):
-                        if len(consumed) < 4 and mjai_to_deaka(th) == base:
-                            consumed.append(th)
-                            hands[s].remove(th)
-                    while len(consumed) < 4:
-                        consumed.append(tile)
-                    mjai_evs.append({"type": "ankan", "actor": s, "consumed": consumed})
+                    mjai_evs.append({"type": "ankan", "actor": s, "pai": tile})
 
             elif et == "RecordHule":
                 ds = d.get("deltaScores") or d.get("delta_scores") or [0, 0, 0, 0]
@@ -318,7 +319,14 @@ def _convert_majsoul(data: dict) -> dict:
                 mjai_evs.append({"type": "ryukyoku", "deltas": deltas})
 
             elif et == "RecordLiuJu":
-                mjai_evs.append({"type": "ryukyoku", "deltas": [0, 0, 0, 0]})
+                reason = {1: "yao9", 2: "kaze4", 3: "kan4", 4: "reach4", 5: "ron3"}.get(int(d.get("type", 0)))
+                draw = dict(type="ryukyoku", deltas=deltas)
+                if reason:
+                    draw["reason"] = reason
+                if reason == "yao9":
+                    last_draw = next((e["actor"] for e in reversed(mjai_evs) if e["type"] == "tsumo"), oya)
+                    draw["actor"] = int(d.get("seat", last_draw))
+                mjai_evs.append(draw)
 
         mjai_evs.append({"type": "end_kyoku"})
         rounds_out.append({
@@ -338,7 +346,7 @@ def _convert_majsoul(data: dict) -> dict:
             "round_wind": chang,
             "honba": ben,
             "kyotaku": liqibang,
-            "events": mjai_evs,
+            "events": normalize_events(mjai_evs),
         })
 
     config = head.get("config") or {}
@@ -450,7 +458,7 @@ def _convert_tenhou_xml(raw_bytes: bytes) -> dict:
                 "hora_info": [],
                 "events": [{
                     "type": "start_kyoku",
-                    "bakaze": "E" if chang == 0 else ("S" if chang == 1 else "W"),
+                    "bakaze": "ESWN"[chang % 4],
                     "dora_marker": dora_m,
                     "kyoku": ju + 1,
                     "honba": ben,
@@ -471,8 +479,8 @@ def _convert_tenhou_xml(raw_bytes: bytes) -> dict:
             pai = tile136_to_mjai(last_drawn_tid[s])
             cur_rd["events"].append({"type": "tsumo", "actor": s, "pai": pai})
 
-        elif len(tag) >= 2 and tag[0] in "DEFG" and tag[1:].isdigit():
-            s = "DEFG".index(tag[0])
+        elif len(tag) >= 2 and tag[0].upper() in "DEFG" and tag[1:].isdigit():
+            s = "DEFG".index(tag[0].upper())
             tid = int(tag[1:])
             tsumogiri = (tid == last_drawn_tid[s])
             last_drawn_tid[s] = None
@@ -481,6 +489,7 @@ def _convert_tenhou_xml(raw_bytes: bytes) -> dict:
 
         elif tag == "N":
             s = int(elem.attrib["who"])
+            last_drawn_tid[s] = None
             m = int(elem.attrib["m"])
             op, target, pai, consumed = _decode_tenhou_meld(m, s)
             ev = {"type": op, "actor": s, "consumed": consumed}
@@ -520,7 +529,14 @@ def _convert_tenhou_xml(raw_bytes: bytes) -> dict:
             sc = [int(x) for x in elem.attrib.get("sc", "0,0,0,0,0,0,0,0").split(",")]
             deltas = [sc[i * 2 + 1] * 100 for i in range(4)] if len(sc) >= 8 else [0, 0, 0, 0]
             cur_rd["deltas"] = deltas
-            cur_rd["events"].append({"type": "ryukyoku", "deltas": deltas})
+            draw = dict(type="ryukyoku", deltas=deltas)
+            if reason := elem.get("type"):
+                draw["reason"] = reason
+                if reason == "yao9":
+                    seat = next((s for s, tid in enumerate(last_drawn_tid) if tid is not None), None)
+                    if seat is not None:
+                        draw["actor"] = seat
+            cur_rd["events"].append(draw)
             if "owari" in elem.attrib:
                 ow = [float(x) for x in elem.attrib["owari"].split(",")]
                 final_scores = [int(ow[i * 2] * 100) for i in range(4)]
@@ -570,7 +586,7 @@ def _convert_tenhou_json(data: dict) -> dict:
 
         mjai_evs: List[dict] = [{
             "type": "start_kyoku",
-            "bakaze": "E" if chang == 0 else ("S" if chang == 1 else "W"),
+            "bakaze": "ESWN"[chang % 4],
             "dora_marker": doras[0],
             "kyoku": ju + 1,
             "honba": ben,
@@ -630,7 +646,7 @@ def _convert_tenhou_json(data: dict) -> dict:
                             cur_seat = s
                             called = True
                             if op == "daiminkan":
-                                if k_ptr[s] < len(discs[s]) and discs[s][k_ptr[s]] == 0:
+                                if k_ptr[s] < len(discs[s]) and discs[s][k_ptr[s]] in (0, "0"):
                                     k_ptr[s] += 1  # 明杠对应的空打牌位
                                 if dora_idx < len(doras):
                                     mjai_evs.append({"type": "dora", "dora_marker": doras[dora_idx]})
@@ -655,6 +671,7 @@ def _convert_tenhou_json(data: dict) -> dict:
                 kv = discs[cur_seat][k_ptr[cur_seat]]
                 k_ptr[cur_seat] += 1
                 if isinstance(kv, str) and ("a" in kv or "k" in kv):
+                    drawn_tile = None
                     op, _, pai, cons = parse_call_str(kv, cur_seat)
                     ev = {"type": op, "actor": cur_seat, "consumed": cons}
                     if op == "kakan":
@@ -672,7 +689,9 @@ def _convert_tenhou_json(data: dict) -> dict:
                 is_riichi = isinstance(kv, str) and kv.startswith("r")
                 val = int(kv[1:]) if is_riichi else int(kv)
                 tsumogiri = (val == 60)
-                pai = drawn_tile if (tsumogiri and drawn_tile) else tenhou_int_to_mjai(val)
+                if tsumogiri and not drawn_tile:
+                    raise ValueError("天凤摸切标记 60 缺少对应摸牌")
+                pai = drawn_tile if tsumogiri else tenhou_int_to_mjai(val)
                 if is_riichi:
                     mjai_evs.append({"type": "reach", "actor": cur_seat})
                     pending_reach = cur_seat
@@ -698,11 +717,19 @@ def _convert_tenhou_json(data: dict) -> dict:
                     hora = {"actor": w, "target": tgt, "deltas": ds, "ura_markers": uras if reached else []}
                     hora_info.append(hora)
                     mjai_evs.append({"type": "hora", **hora})
-        elif result and len(result) >= 2 and isinstance(result[1], list):
-            deltas = [int(x) for x in result[1]]
-            mjai_evs.append({"type": "ryukyoku", "deltas": deltas})
         else:
-            mjai_evs.append({"type": "ryukyoku", "deltas": deltas})
+            if len(result) >= 2 and isinstance(result[1], list):
+                deltas = [int(x) for x in result[1]]
+            reason = {"九種九牌": "yao9", "九种九牌": "yao9", "四風連打": "kaze4",
+                      "四槓散了": "kan4", "四家立直": "reach4", "三家和了": "ron3"}.get(result[0] if result else "")
+            if pending_reach is not None and reason != "ron3":
+                mjai_evs.append(dict(type="reach_accepted", actor=pending_reach))
+            draw = dict(type="ryukyoku", deltas=deltas)
+            if reason:
+                draw["reason"] = reason
+            if reason == "yao9":
+                draw["actor"] = cur_seat
+            mjai_evs.append(draw)
 
         mjai_evs.append({"type": "end_kyoku"})
         final_scores = [scores_start[i] + deltas[i] for i in range(4)]
@@ -722,7 +749,7 @@ def _convert_tenhou_json(data: dict) -> dict:
             "ura_markers": uras,
             "deltas": deltas,
             "hora_info": hora_info,
-            "events": mjai_evs,
+            "events": normalize_events(mjai_evs),
         })
 
     rule = data.get("rule") or {}
@@ -770,7 +797,7 @@ def _convert_dojo_mjai(data: dict) -> dict:
             "ura_markers": list(rd.get("ura_markers") or []),
             "deltas": [int(x) for x in (rd.get("deltas") or [0, 0, 0, 0])],
             "hora_info": list(rd.get("hora_info") or [e for e in evs if e["type"] == "hora"]),
-            "events": evs,
+            "events": normalize_events(evs),
         })
     final_scores = [int(x) for x in (data.get("final_scores") or [25000, 25000, 25000, 25000])]
     if len(final_scores) < 4:
@@ -858,7 +885,8 @@ def _score_decision(rd, i, pov, turn, decision):
         move = evs[j]
         kind, offset = move["type"], j
         if kind == "ryukyoku":
-            if not any(a["idx"] == 44 for a in rows):
+            if (move.get("actor", pov) != pov or not nine_terminals(evs, j)
+                    or not any(a["idx"] == 44 for a in rows)):
                 return None
         elif move.get("actor") != pov:
             return None
@@ -871,7 +899,7 @@ def _score_decision(rd, i, pov, turn, decision):
         # A post-reach discard belongs to the preceding joint action.
         return None
     try:
-        choice = resolve_actual(move, rows, following)
+        choice = resolve_actual(move, rows, following, recorded=True)
     except ValueError as exc:
         raise _UnmatchedAction(offset, exc) from exc
     if not decision_eligible(rows, choice, trigger["type"]):
