@@ -54,8 +54,12 @@ let pzLoading = false;
 let puzzleRequest = 0;
 let puzzleAbortController = null;
 
-function beginPuzzleRequest() {
+function beginPuzzleRequest(label) {
   pzLoading = true;
+  const btn = document.getElementById("genPuzzleBtn");
+  if (btn) { btn.textContent = label; btn.disabled = true; }
+  const prev = document.getElementById("prevPzBtn");
+  if (prev) prev.disabled = true;
   puzzleAbortController = globalThis.AbortController && new AbortController();
   return ++puzzleRequest;
 }
@@ -63,6 +67,10 @@ function beginPuzzleRequest() {
 function cancelPuzzleRequest() {
   ++puzzleRequest;
   puzzleAbortController?.abort();
+  finishPuzzleRequest();
+}
+
+function finishPuzzleRequest(label = "下一题 →") {
   puzzleAbortController = null;
   if (!pzLoading) return;
   pzLoading = false;
@@ -71,7 +79,7 @@ function cancelPuzzleRequest() {
   const btn = document.getElementById("genPuzzleBtn");
   if (btn) {
     btn.disabled = false;
-    btn.textContent = "下一题 →";
+    btn.textContent = label;
   }
 }
 const PZ_HISTORY_MAX = 20;
@@ -420,17 +428,12 @@ async function loadPuzzle(forceNew = false) {
   }
   stopRollout();
   clearOpponentCues("pz");
-  const token = beginPuzzleRequest();
+  const token = beginPuzzleRequest("生成中…");
   const prior = pzHistory[pzHistIdx];
   const before = pzData;
   // Keep the last answer intact if another filter change syncs history again.
   cancelPuzzleLesson();
   bindPuzzleHandFocus.cleanup?.();
-  const btn = document.getElementById("genPuzzleBtn");
-  btn.textContent = "生成中…";
-  btn.disabled = true;
-  const prevBtn = document.getElementById("prevPzBtn");
-  if (prevBtn) prevBtn.disabled = true;
   const optsEl = document.getElementById("pzOptions");
   optsEl.className = "pz-options";
   optsEl.innerHTML = "";
@@ -467,12 +470,7 @@ async function loadPuzzle(forceNew = false) {
       document.getElementById("pzAnswerPanel").textContent = "出题失败，请点「下一题」重试。";
     }
   } finally {
-    if (token !== puzzleRequest) return;
-    puzzleAbortController = null;
-    pzLoading = false;
-    btn.textContent = "下一题 →";
-    btn.disabled = false;
-    if (prevBtn) prevBtn.disabled = pzHistIdx <= 0;
+    if (token === puzzleRequest) finishPuzzleRequest();
   }
 }
 

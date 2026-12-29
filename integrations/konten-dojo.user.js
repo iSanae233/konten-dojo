@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         魂天道场 · 雀魂复盘
 // @namespace    https://github.com/iqichen/konten-dojo
-// @version      5.1
+// @version      5.2
 // @updateURL    https://iqichen.github.io/konten-dojo/konten-dojo.user.js
 // @downloadURL  https://iqichen.github.io/konten-dojo/konten-dojo.user.js
 // @icon         data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2026%2030%22%20fill%3D%22none%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22b%22%20x1%3D%2213%22%20y1%3D%221%22%20x2%3D%2213%22%20y2%3D%2227%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%231c5240%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%230b241c%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%2213%22%20y1%3D%223%22%20x2%3D%2213%22%20y2%3D%2225%22%20gradientUnits%3D%22userSpaceOnUse%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23fff3be%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%23f5c542%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23c98b18%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%221.5%22%20y%3D%223.5%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22%239e6d12%22%2F%3E%3Crect%20x%3D%221.5%22%20y%3D%221%22%20width%3D%2223%22%20height%3D%2225.5%22%20rx%3D%225%22%20fill%3D%22url(%23b)%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%221.3%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223.5%22%20width%3D%2218%22%20height%3D%2220.5%22%20rx%3D%223%22%20stroke%3D%22%23f5c542%22%20stroke-opacity%3D%220.28%22%20stroke-width%3D%220.8%22%2F%3E%3Cpath%20d%3D%22M7.5%208.2H18.5M8.7%2013.8H17.3M6.8%2019.6H19.2M13%208.2V19.6%22%20stroke%3D%22url(%23g)%22%20stroke-width%3D%222.1%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E
-// @description  雀魂历史牌谱复盘。连接本地魂天道场 5.3.3，使用 Satori 3.0 评估四家操作，查看逐局失误与运气分，支持导出牌谱 JSON。仅限赛后使用。
+// @description  雀魂历史牌谱复盘。连接本地魂天道场 5.4，使用 Satori 3.0 评估四家操作，查看逐局失误与运气分，支持导出牌谱 JSON。仅限赛后使用。
 // @author       iqichen / konten-dojo
 // @match        https://game.maj-soul.com/*
 // @match        https://game.maj-soul.net/*
@@ -24,13 +24,14 @@
   'use strict';
 
   const PAGE_WIN = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const VERSION = '5.1';
+  const VERSION = '5.2';
   const SATORI_MODEL_TAG = 'satori-3.0';
   const SATORI_DISPLAY_NAME = SATORI_MODEL_TAG.replace(/^satori-/i, 'Satori ');
   const DOJO_URL = 'http://127.0.0.1:8765';
   const MAX_RAW_QUEUE = 400;
   const MAX_CACHED_REPLAYS = 20;
   const pendingBySocket = new WeakMap();
+  let captureRevision = 0;
 
   const STORAGE_ACC_KEY = 'kd_self_account_id';
   const STORAGE_NICK_KEY = 'kd_self_nickname';
@@ -234,13 +235,16 @@
     }, 1000);
   }
 
-  function gmFetchArrayBuffer(url) {
-    return new Promise((resolve, reject) => {
-      if (typeof GM_xmlhttpRequest === 'function') {
+  async function gmFetchArrayBuffer(url) {
+    const timeout = 60000;
+    const timedOut = () => new Error('牌谱下载超时，请重新打开回放');
+    if (typeof GM_xmlhttpRequest === 'function') {
+      return new Promise((resolve, reject) => {
         GM_xmlhttpRequest({
           method: 'GET',
           url,
           responseType: 'arraybuffer',
+          timeout,
           onload: (res) => {
             if (res.status >= 200 && res.status < 300 && res.response) {
               resolve(res.response);
@@ -248,18 +252,24 @@
               reject(new Error(`GM_xmlhttpRequest HTTP ${res.status}`));
             }
           },
-          onerror: (err) => reject(err),
+          onerror: () => reject(new Error('牌谱下载失败，请检查网络后重新打开回放')),
+          ontimeout: () => reject(timedOut()),
+          onabort: () => reject(new Error('牌谱下载已取消')),
         });
-      } else {
-        origFetch(url)
-          .then((r) => {
-            if (!r.ok) throw new Error(`fetch HTTP ${r.status}`);
-            return r.arrayBuffer();
-          })
-          .then(resolve)
-          .catch(reject);
-      }
-    });
+      });
+    }
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl && setTimeout(() => ctrl.abort(), timeout);
+    try {
+      const res = await origFetch(url, { signal: ctrl?.signal });
+      if (!res.ok) throw new Error(`fetch HTTP ${res.status}`);
+      return await res.arrayBuffer();
+    } catch (e) {
+      if (e?.name === 'AbortError') throw timedOut();
+      throw e;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   // =========================================================================
@@ -501,11 +511,17 @@
       if (outgoing) {
         requests.delete(reqId);
         const wrapper = decodeWrapper(bytes.subarray(3));
-        if (wrapper?.name) requests.set(reqId, { methodName: wrapper.name, ts: now });
+        if (wrapper?.name) {
+          const request = { methodName: wrapper.name, ts: now };
+          // Order captures by user requests, not by the arrival of RPC responses.
+          if (/(^|\.)fetchGameRecord$/i.test(wrapper.name)) request.revision = ++captureRevision;
+          requests.set(reqId, request);
+        }
       } else {
         const pending = requests.get(reqId);
         if (!pending) return;
         requests.delete(reqId);
+        if (pending.revision !== undefined && pending.revision !== captureRevision) return;
         const methodName = pending.methodName;
         const shortName = methodName.split('.').pop() || '';
         const isRecord = /^fetchGameRecord$/i.test(shortName);
@@ -521,7 +537,7 @@
         }
         const decodedMsg = resType.decode(wrapper.data);
         if (isRecord) {
-          handleSingleRecordResponse(resType, decodedMsg);
+          handleSingleRecordResponse(resType, decodedMsg, pending.revision);
         } else if (isLoginLike) {
           handleLoginIdentityResponse(resType, decodedMsg);
         } else if (isRecordList) {
@@ -663,9 +679,7 @@
     };
   }
 
-  let captureRevision = 0;
-  async function handleSingleRecordResponse(resType, decodedMsg) {
-    const revision = ++captureRevision;
+  async function handleSingleRecordResponse(resType, decodedMsg, revision = ++captureRevision) {
     state.uiExpanded = true;
     state.activeReviewSeat = null;
     state.excludedRounds.clear();
@@ -734,7 +748,7 @@
       await requestDojoAllSeats(replay, true);
     } catch (e) {
       if (revision !== captureRevision) return;
-      state.captureError = '获取牌谱失败：' + (e.message || e);
+      state.captureError = '获取牌谱失败：' + (e?.message || e || '请求失败');
       diag('error', state.captureError);
       showToast(state.captureError, true);
     }
@@ -886,7 +900,8 @@
       if (e && e.name === 'AbortError') {
         throw new Error('本地算分超时，请稍后重试');
       }
-      if (e instanceof TypeError) {
+      // Page fetch can reject with a TypeError from a different JS realm.
+      if (e?.name === 'TypeError') {
         const err = new Error('未检测到本地魂天道场，请先双击「启动魂天道场.bat」');
         err.isOffline = true;
         throw err;
@@ -923,6 +938,7 @@
         },
         onerror: () => reject(Object.assign(new Error('未检测到本地魂天道场，请启动后刷新'), { isOffline: true })),
         ontimeout: () => reject(new Error('本地算分超时，请稍后重试')),
+        onabort: () => reject(new Error('本地请求已取消，请稍后重试')),
       });
     });
   }
@@ -930,6 +946,13 @@
   function replayFileName(rep) {
     const h = rep.head || {};
     return `雀魂_${formatFileDate(h.startTime)}_${rep.uuid.slice(0, 12)}.json`;
+  }
+
+  function validSeatReport(player) {
+    const validMoves = moves => !Array.isArray(moves) || moves.every(m => m && typeof m === 'object');
+    return Number.isInteger(player?.seat) && player.seat >= 0 && player.seat < 4 &&
+      validMoves(player.bad_moves) && (player.rounds == null ||
+        (Array.isArray(player.rounds) && player.rounds.every(r => r && validMoves(r.bad_moves))));
   }
 
   async function requestDojoAllSeats(rep, silent = false) {
@@ -948,7 +971,9 @@
         content_b64: utf8ToBase64(JSON.stringify(rep)),
       }, 300000);
       if (data?.model_tag !== SATORI_MODEL_TAG) throw new Error(`请启动支持 ${SATORI_DISPLAY_NAME} 的魂天道场后重新复盘`);
-      if (!Array.isArray(data.seats) || !data.seats.length) throw new Error('评分结果缺少玩家数据');
+      if (!Array.isArray(data.seats) || !data.seats.length || !data.seats.every(validSeatReport)) {
+        throw new Error('评分结果缺少有效玩家数据');
+      }
       rec.data = data;
       if (!isCurrent()) return;
       const rounds = getPovSeatData(rep, data)?.rounds;
@@ -1000,8 +1025,10 @@
   }
 
   async function dojoPost(path, payload, timeout) {
+    const revision = ++connectionRevision;
     try {
       const result = await gmJson(DOJO_URL + path, 'POST', payload, timeout);
+      if (revision !== connectionRevision) return result;
       state.dojoOnline = true;
       if (result?.model_tag) state.serverModelTag = result.model_tag;
       if (result && typeof result.userscript_version === 'string') {
@@ -1009,11 +1036,12 @@
       }
       return result;
     } catch (err) {
-      state.dojoOnline = err.status ? true : err.isOffline || err.status === 0 ? false : null;
+      if (revision === connectionRevision) {
+        state.dojoOnline = err.status ? true : err.isOffline || err.status === 0 ? false : null;
+      }
       throw err;
     } finally {
-      connectionRevision++;
-      scheduleUiUpdate();
+      if (revision === connectionRevision) scheduleUiUpdate();
     }
   }
 
@@ -1085,9 +1113,14 @@
       } catch (err) {
         // If cached paipu_id expired after server restart, retry once with full content_b64
         if (payload.paipu_id && err.status === 404) {
+          const expired = payload.paipu_id;
           payload.paipu_id = null;
           payload.content_b64 = utf8ToBase64(JSON.stringify(rep));
           res = await dojoPost('/api/majsoul_import_job', payload);
+          // A full import creates a job only. Keep sending the replay until the next review.
+          if (res?.url && state.aiScores.get(rep.uuid)?.data === scoreData && scoreData.paipu_id === expired) {
+            scoreData.paipu_id = null;
+          }
         } else {
           throw err;
         }
@@ -1247,17 +1280,22 @@
     return Array.isArray(s.bad_moves) ? s.bad_moves.length : Number(s.bad_moves ?? movesFor(s).length);
   }
 
+  function importableMove(move) {
+    return Number.isInteger(move?.round_idx) && move.round_idx >= 0 &&
+      Number.isInteger(move.ev_idx) && move.ev_idx > 0;
+  }
+
   function renderMove(m, i, flat = false) {
     return `<div class="move">
       <span>${flat ? escHtml(m.label) : ''}<small>${escHtml(m.turn)}巡</small></span>
       <span class="actions">${renderActionPill(m.actual_idx, m.actual)} → ${renderActionPill(m.best_idx, m.best)}</span>
       <span class="loss">${Number.isFinite(m.relative_pt) ? m.relative_pt.toFixed(3)+" pt" : "请用 Satori 3.0 重评"}</span>
-      <span>${Number.isInteger(m.ev_idx) ? `<button data-mode="puzzle" data-index="${i}">何切</button><button data-mode="play" data-index="${i}">转全局</button>` : '—'}</span>
+      <span>${importableMove(m) ? `<button data-mode="puzzle" data-index="${i}">何切</button><button data-mode="play" data-index="${i}">转全局</button>` : '—'}</span>
     </div>`;
   }
 
   function mistakeItems(moves) {
-    return moves.filter(m => Number.isInteger(m.ev_idx) && !state.excludedRounds.has(m.round_idx));
+    return moves.filter(m => importableMove(m) && !state.excludedRounds.has(m.round_idx));
   }
 
   function renderRounds(rounds, moves) {
@@ -1279,9 +1317,9 @@
         </button>`;
         if (!bads.length) return row;
         const details = bads.map((_, i) => renderMove(moves[offset + i], offset + i)).join('');
-        offset += bads.length;
-        const check = bads.some(b => Number.isInteger(b.ev_idx))
+        const check = bads.some((_, i) => importableMove(moves[offset + i]))
           ? `<input type="checkbox" data-pick="${Number(r.idx)}" aria-label="选择${escHtml(r.label)}错题" title="勾选以包含在错题集导入中"${!state.excludedRounds.has(r.idx) ? ' checked' : ''}>` : '';
+        offset += bads.length;
         return `<div class="round">${check}${row}<div class="rd-bads"${expanded ? '' : ' hidden'}>${details}</div></div>`;
       }).join('');
   }
@@ -1614,7 +1652,7 @@
     } else if (mode || act === 'mistakes') {
       if (!rep || !review || !player) return;
       const moves = movesFor(player);
-      const items = mode ? [moves[index]].filter(m => Number.isInteger(m?.ev_idx)) : mistakeItems(moves);
+      const items = mode ? [moves[index]].filter(importableMove) : mistakeItems(moves);
       return sendToDojo(rep, review, player, mode || 'mistakes', items);
     }
     renderUi();

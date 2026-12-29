@@ -3,15 +3,15 @@ from pydantic import AliasChoices, BaseModel, Field
 from backend.ai.satori_identity import MODEL_TAG
 
 
-class NewGameReq(BaseModel):
-    game_mode: str = "4p-red-half"
-    difficulties: List[str] = ["saint", "saint", "saint"]
-    auto_riichi_tsumogiri: bool = True
-
-
 class SessionRevision(BaseModel):
     session_id: Optional[str] = None
     rev: Optional[int] = None
+
+
+class NewGameReq(SessionRevision):
+    game_mode: str = "4p-red-half"
+    difficulties: List[str] = ["saint", "saint", "saint"]
+    auto_riichi_tsumogiri: bool = True
 
 
 class UndoReq(SessionRevision):

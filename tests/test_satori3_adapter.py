@@ -140,6 +140,20 @@ class BundleTests(unittest.TestCase):
                 bundle.load_bundle()
             loader.assert_not_called()
 
+    def test_missing_allocator_limit_api_falls_back_before_cuda_allocation(self):
+        for missing in ("get_per_process_memory_fraction", "set_per_process_memory_fraction"):
+            runtime, loader = MagicMock(), Mock()
+            runtime.cuda.get_device_capability.return_value = (8, 0)
+            delattr(runtime.cuda.memory, missing)
+            with (self.subTest(missing=missing), patch.dict("sys.modules", torch=runtime),
+                  patch.object(bundle, "validate_metadata", return_value={}),
+                  patch.object(bundle, "_loader", return_value=(loader, "_mock_satori")),
+                  self.assertLogs(bundle.__name__, "WARNING") as logs):
+                self.assertIs(bundle.load_bundle(device="auto"), loader.load_engine.return_value)
+                loader.load_engine.assert_called_once_with(MODEL_DIR.resolve(), device="cpu", bot="C")
+                runtime.zeros.assert_not_called()
+                self.assertIn(missing, str(logs.output))
+
     def test_explicit_fallback(self):
         root = MODEL_DIR.resolve()
         loader = Mock()
@@ -321,6 +335,125 @@ class StateTests(unittest.TestCase):
 
 
 class SchedulerTests(unittest.TestCase):
+    def test_direct_lazy_step_uses_protected_allocation(self):
+        import torch
+        from contextlib import nullcontext
+        from backend.ai.satori_batch import CudaBatchRunner
+        runner = Mock(max_batch=4, n=0)
+        def allocate(n):
+            self.assertFalse(torch.is_inference_mode_enabled())
+            runner.n = n
+        runner.alloc.side_effect = allocate
+        facade = CudaBatchRunner(runner)
+        with patch("backend.ai.satori_batch._budget", return_value=nullcontext()) as budget:
+            with torch.inference_mode():
+                for _ in range(2):
+                    self.assertIs(facade.step_batch([1], [2], True, active=[True]),
+                                  runner.step_batch.return_value)
+                self.assertTrue(torch.is_inference_mode_enabled())
+            budget.assert_called_once_with(True)
+            runner.alloc.assert_called_once_with(1)
+            runner.step_batch.assert_called_with([1], [2], True, active=[True])
+            with self.assertRaises(ValueError):
+                next(facade.iter_batches(4, root=facade))
+            facade.close()
+            runner.close.assert_called_once()
+
+    def test_failed_close_does_not_keep_dead_lease_or_abandon_root(self):
+        from backend.ai.satori_batch import CudaBatchRunner, _RolloutSlot
+        slot = _RolloutSlot()
+        with patch("backend.ai.satori_batch.GPU_ROLLOUT_SLOT", slot), \
+                patch.dict("sys.modules", torch=NS(cuda=Mock())):
+            runner = Mock(max_batch=64)
+            runner.close.side_effect = [RuntimeError("close failed"), None]
+            direct = CudaBatchRunner(runner)
+            direct._claim()
+            with self.assertRaisesRegex(RuntimeError, "close failed"):
+                direct.close()
+            self.assertIsNone(slot.active)
+            direct._claim()
+            self.assertIsNotNone(slot.active)
+            direct.close()
+            self.assertIsNone(slot.active)
+
+            lane = RolloutScheduler(NS(device="cuda", bot="C"))
+            slot.acquire(lane)
+            root = lane._root = Mock()
+            lane._runner = Mock()
+            lane._runner.close.side_effect = RuntimeError("shard failed")
+            with self.assertRaisesRegex(RuntimeError, "shard failed"):
+                lane.release()
+            lane.release()
+            root.close.assert_called_once()
+            self.assertTrue(lane._closed)
+            self.assertIsNone(slot.active)
+
+    def test_failed_projector_close_releases_remaining_views_and_runners(self):
+        lane = RolloutScheduler(NS(device="cpu", bot="C"))
+        first, last = Mock(), Mock()
+        lane._projectors = [first, last]
+        lane.size = 2
+        root = lane._root = Mock()
+        runner = lane._runner = Mock()
+        first.close.side_effect = RuntimeError("projector close failed")
+        with self.assertRaisesRegex(RuntimeError, "projector close failed"):
+            lane.release()
+        lane.release()
+        self.assertTrue(lane._closed)
+        self.assertEqual((lane.size, lane._projectors), (0, []))
+        for handle in (first, last, root, runner):
+            handle.close.assert_called_once()
+
+    def test_unavailable_eviction_timer_cannot_block_next_rollout(self):
+        from backend.ai.satori_batch import _RolloutSlot
+        for failure in (None, RuntimeError("close failed")):
+            slot, model, token = _RolloutSlot(), NS(_actor_scheduler=None), object()
+            slot.acquire(token, model)
+            lane = Mock(_closed=False)
+            lane.release.side_effect = failure
+            with patch("backend.ai.satori_batch.Timer") as timer:
+                timer.return_value.start.side_effect = RuntimeError("can't start new thread")
+                if failure:
+                    with self.assertRaisesRegex(RuntimeError, "close failed"):
+                        slot.finish(token, model, lane)
+                else:
+                    slot.finish(token, model, lane)
+            lane.release.assert_called_once()
+            self.assertIsNone(model._actor_scheduler)
+            self.assertIsNone(slot.idle)
+            self.assertIsNone(slot._timer)
+            self.assertIsNone(slot.acquire(token, model))
+            slot.finish(token)
+
+    def test_cleanup_failure_unblocks_next_rollout(self):
+        from backend.ai.satori_batch import _RolloutSlot
+        slot = _RolloutSlot()
+        cuda = Mock()
+        cuda.empty_cache.side_effect = RuntimeError("driver error")
+        with patch("backend.ai.satori_batch.GPU_ROLLOUT_SLOT", slot), \
+                patch.dict("sys.modules", torch=NS(cuda=cuda)), \
+                RolloutScheduler(NS(device="cuda", bot="C")) as lane:
+            slot.acquire(lane)
+            lane._runner = Mock()
+            with self.assertRaisesRegex(RuntimeError, "driver error"):
+                lane._release_shard()
+            self.assertIsNone(slot.active)
+
+    def test_restore_reuses_only_within_one_projector(self):
+        calls = [[], []]
+        def projector(seat):
+            def step(ptr, payload, emit, cells, mask):
+                calls[seat].append((cells, mask))
+                return b"null"
+            return NS(_ptr=1, shape=(39, 72, 684), _lib=NS(_lib=NS(mikiri_projector_step=step)))
+        with RolloutScheduler(NS(device="cpu", bot="C")) as lane:
+            lane._restore((projector(i), i, _sample()) for i in range(2))
+        for frames in calls:
+            self.assertEqual(len(frames), 2)
+            for first, second in zip(*frames):
+                self.assertIs(first, second)
+        self.assertIsNot(calls[0][0][0], calls[1][0][0])
+
     def test_graph_capture_and_inputs_escape_outer_inference_mode(self):
         import torch
         engine = NS(device="cuda", bot="C", create_batch_runner=Mock())

@@ -15,6 +15,35 @@ class UpdateTests(unittest.TestCase):
         (root / ".git").mkdir()
         self.enterContext(mock.patch.multiple(updater, ROOT=root, _STAMP_PATH=root / "stamp"))
 
+    def test_failed_verification_does_not_cache_error_after_recovery(self):
+        def git(args, timeout):
+            output = {"status": "", "remote": updater.REPO_DIRECT_URL, "rev-parse": "abc123", "pull": ""}
+            return subprocess.CompletedProcess(args, 0, output[args[1]])
+
+        with (mock.patch.object(updater, "_run", side_effect=git) as run,
+              mock.patch.object(updater, "_sync_requirements"),
+              mock.patch.object(updater, "ensure_satori_weights", side_effect=[False, True])):
+            self.assertEqual(updater.main([]), 1)
+            self.assertFalse(updater._STAMP_PATH.exists())
+            self.assertEqual(updater.read_update_status()["state"], "error")
+            # Also recover from a stale stamp left by an older launcher.
+            updater._touch_stamp()
+            run.reset_mock()
+            self.assertEqual(updater.main([]), 0)
+            self.assertTrue(run.called)
+            self.assertEqual(updater.read_update_status()["state"], "up_to_date")
+
+    def test_repair_skips_redundant_pull_on_first_launch(self):
+        with (mock.patch.object(updater, "_run") as run,
+              mock.patch.object(updater, "_sync_requirements") as sync,
+              mock.patch.object(updater, "ensure_satori_weights", return_value=True) as verify):
+            self.assertEqual(updater.main(["--weights-only", "--repaired"]), 0)
+            self.assertEqual(updater.main([]), 0)
+            run.assert_not_called()
+            sync.assert_called_once()
+            self.assertEqual(verify.call_count, 2)
+            self.assertEqual(updater.read_update_status()["state"], "updated")
+
     def test_timeout_tries_mirror(self):
         def git(args, timeout):
             if args == ["git", "pull", "--ff-only"]:

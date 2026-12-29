@@ -106,6 +106,13 @@ def _check_cuda():
         return False
     if not torch.cuda.is_bf16_supported() or torch.cuda.get_device_capability()[0] < 8:
         return False
+    # A rollout must be able to tighten and restore the allocator limit.
+    # Never guess the existing process-wide cap if a runtime lacks the getter.
+    memory = getattr(torch.cuda, "memory", None)
+    for name in ("get_per_process_memory_fraction", "set_per_process_memory_fraction"):
+        if not callable(getattr(memory, name, None)):
+            _LOG.warning("Missing torch.cuda.memory.%s, using CPU DLL", name)
+            return False
     # Exercise the exact attention capability required by ftt.py during startup.
     q = torch.zeros((1, 3, 1, 64), device="cuda", dtype=torch.bfloat16)
     torch.nn.functional.scaled_dot_product_attention(q, q[:, :1], q[:, :1], enable_gqa=True)

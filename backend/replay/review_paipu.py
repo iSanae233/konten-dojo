@@ -25,6 +25,7 @@ import re
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -32,7 +33,7 @@ from typing import List, Optional, Tuple
 from backend.ai.satori_state import TurnCounter
 from backend.ai.satori_scoring import decision_eligible, weighted_loss
 from backend.ai.satori_actions import menu_label
-from backend.replay.recorded_actions import nine_terminals, normalize_events
+from backend.replay.recorded_actions import nine_terminals, normalize_events, split_dealer_hand
 from backend.engine.board_utils import (
     aggregate_game_luck,
     compute_kyoku_luck,
@@ -116,29 +117,33 @@ def round_label(chang: int, ju: int, ben: int) -> str:
     return f"{base}·{ben}本" if ben > 0 else base
 
 
-def detect_paipu_format(raw_bytes: bytes) -> str:
-    """Return 'dojo_mjai', 'majsoul', 'tenhou_json', 'tenhou_xml', or 'unknown'."""
+def _parse_paipu(raw_bytes: bytes):
+    """Keep the decoded payload so importing never unpacks or parses it twice."""
     if raw_bytes[:2] == b"\x1f\x8b":
         try:
             raw_bytes = gzip.decompress(raw_bytes)
-        except Exception:
-            pass
-    txt = raw_bytes.decode("utf-8", errors="ignore").lstrip()
-    if txt.startswith("<mjloggm") or ("<INIT " in txt and "<mjloggm" in txt[:300]):
-        return "tenhou_xml"
-    if txt.startswith("{"):
+        except (OSError, EOFError, zlib.error):
+            return "unknown", None
+    prefix = raw_bytes.removeprefix(b"\xef\xbb\xbf").lstrip()
+    if prefix.startswith(b"<mjloggm") or (b"<mjloggm" in prefix[:300] and b"<INIT " in prefix):
+        return "tenhou_xml", raw_bytes
+    if prefix.startswith(b"{"):
         try:
-            obj = json.loads(txt)
-            if isinstance(obj, dict):
-                if obj.get("format") == "dojo_mjai" and isinstance(obj.get("rounds"), list):
-                    return "dojo_mjai"
-                if "rounds" in obj and ("head" in obj or "uuid" in obj):
-                    return "majsoul"
-                if "log" in obj and isinstance(obj.get("log"), list) and "name" in obj:
-                    return "tenhou_json"
-        except Exception:
-            pass
-    return "unknown"
+            obj = json.loads(prefix)
+        except (ValueError, RecursionError):
+            return "unknown", None
+        if obj.get("format") == "dojo_mjai" and isinstance(obj.get("rounds"), list):
+            return "dojo_mjai", obj
+        if "rounds" in obj and ("head" in obj or "uuid" in obj):
+            return "majsoul", obj
+        if isinstance(obj.get("log"), list) and "name" in obj:
+            return "tenhou_json", obj
+    return "unknown", None
+
+
+def detect_paipu_format(raw_bytes: bytes) -> str:
+    """Return 'dojo_mjai', 'majsoul', 'tenhou_json', 'tenhou_xml', or 'unknown'."""
+    return _parse_paipu(raw_bytes)[0]
 
 
 # =====================================================================
@@ -238,12 +243,18 @@ def _convert_majsoul(data: dict) -> dict:
             if et == "RecordDealTile":
                 s = int(d.get("seat", 0))
                 tile = ms_to_mjai(d.get("tile", ""))
+                draw = {"type": "tsumo", "actor": s, "pai": tile}
+                if first_tsumo is not None and s == oya and len(mjai_evs) == 2:
+                    # Keep saved decision indices stable when the exporter
+                    # supplies both a 14-tile opening and a RecordDealTile.
+                    tehais[oya], _ = split_dealer_hand(init_hands[oya], [mjai_evs[0], draw], oya)
+                    mjai_evs[1] = {"type": "none"}
                 nd = [ms_to_mjai(x) for x in (d.get("doras") or [])]
                 if len(nd) > len(emitted_doras):
                     for dm in nd[len(emitted_doras):]:
                         mjai_evs.append({"type": "dora", "dora_marker": dm})
                     emitted_doras = nd
-                mjai_evs.append({"type": "tsumo", "actor": s, "pai": tile})
+                mjai_evs.append(draw)
 
             elif et == "RecordDiscardTile":
                 s = int(d.get("seat", 0))
@@ -816,15 +827,15 @@ def _convert_dojo_mjai(data: dict) -> dict:
 
 
 def load_paipu_bytes(raw_bytes: bytes) -> dict:
-    fmt = detect_paipu_format(raw_bytes)
+    fmt, payload = _parse_paipu(raw_bytes)
     if fmt == "dojo_mjai":
-        return _convert_dojo_mjai(json.loads(raw_bytes.decode("utf-8")))
+        return _convert_dojo_mjai(payload)
     if fmt == "majsoul":
-        return _convert_majsoul(json.loads(raw_bytes.decode("utf-8")))
+        return _convert_majsoul(payload)
     if fmt == "tenhou_json":
-        return _convert_tenhou_json(json.loads(raw_bytes.decode("utf-8")))
+        return _convert_tenhou_json(payload)
     if fmt == "tenhou_xml":
-        return _convert_tenhou_xml(raw_bytes)
+        return _convert_tenhou_xml(payload)
     raise ValueError("不支持的牌谱格式（支持雀魂 JSON / 天凤 JSON / 天凤 .mjlog/.xml / 道场 MJAI）")
 
 
@@ -939,9 +950,31 @@ def review_round_totals(events, seats, model):
     return totals
 
 
+def _review_round(rd):
+    """Give the model a 13-tile hand and one dealer draw, preserving the source log."""
+    events = rd["events"]
+    if not events or events[0]["type"] != "start_kyoku":
+        return rd
+    start = events[0]
+    dealer = int(start.get("oya", 0))
+    hands = list(start.get("tehais") or [])
+    if len(hands) != 4 or len(hands[dealer] or []) != 14:
+        return rd
+    hands[dealer], draw = split_dealer_hand(hands[dealer], events, dealer)
+    normalized = list(events)
+    normalized[0] = dict(start, tehais=hands)
+    if draw is not None:
+        normalized.insert(1, dict(type="tsumo", actor=dealer, pai=draw))
+    return dict(rd, events=normalized)
+
+
 def _evaluate_seats(game, seats, model):
     seats = tuple(seats)
     events, locations = [], []
+    rounds = [_review_round(rd) for rd in game["rounds"]]
+    # Reports feed the replay bridge and saved mistakes, both indexed in the original logs.
+    shifts = [len(rd["events"]) - len(src["events"]) for rd, src in zip(rounds, game["rounds"])]
+    game = dict(game, rounds=rounds)
     reports = {p: [[] for _ in game["rounds"]] for p in seats}
     unscored = {p: [] for p in seats}
     for r, rd in enumerate(game["rounds"]):
@@ -959,10 +992,12 @@ def _evaluate_seats(game, seats, model):
             try:
                 scored = _score_decision(game["rounds"][r], i, pov, turns[pov], decision)
             except _UnmatchedAction as exc:
-                unscored[pov].append(dict(round_idx=game["rounds"][r]["idx"], ev_idx=exc.offset,
+                unscored[pov].append(dict(round_idx=game["rounds"][r]["idx"], ev_idx=exc.offset - shifts[r],
                                           turn=max(1, turns[pov]), reason=str(exc)))
                 continue
             if scored is not None:
+                if shifts[r]:
+                    scored["ev_idx"] -= shifts[r]
                 reports[pov][r].append(scored)
     results = [_summarize_game(game, s, reports[s]) for s in seats]
     for s, result in zip(seats, results):

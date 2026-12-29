@@ -3,6 +3,26 @@
 from backend.ai.satori_actions import mjai_to_deaka
 
 
+def split_dealer_hand(hand, events, dealer):
+    """Return the standing hand and any draw missing from the event stream."""
+    standing = list(hand)
+    first = next((e for e in events[1:] if e["type"] not in ("none", "dora", "reach_accepted")), {})
+    if first.get("type") != "tsumo" or first.get("actor") != dealer:
+        return standing[:-1], standing[-1]
+    # Some exporters sort all fourteen tiles, then repeat the draw explicitly.
+    # A matching red five must never be replaced with an ordinary copy.
+    tile = first.get("pai")
+    if tile and tile != "?" and tile != standing[-1]:
+        if tile not in standing:
+            if "?" not in standing:
+                raise ValueError("庄家首摸与起手牌不一致")
+            tile = "?"
+        standing.remove(tile)
+    else:
+        standing.pop()
+    return standing, None
+
+
 def normalize_events(events):
     """Track standing tiles separately from the draw, including replacement draws."""
     if not events or events[0].get("type") != "start_kyoku":
@@ -17,7 +37,7 @@ def normalize_events(events):
     if dealer not in range(4):
         raise ValueError("无效的亲家座位")
     if len(hands[dealer]) == 14:
-        drawn[dealer] = hands[dealer].pop()
+        hands[dealer], drawn[dealer] = split_dealer_hand(hands[dealer], events, dealer)
     result = list(events)
     for i, ev in enumerate(events):
         kind, seat = ev["type"], ev.get("actor")

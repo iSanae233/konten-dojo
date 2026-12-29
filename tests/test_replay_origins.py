@@ -1,9 +1,10 @@
 """Synthetic, in-memory logs and short rule-engine replays. No model or service."""
+import gzip
 import json
 import random
 import unittest
 from copy import deepcopy
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from riichienv import RiichiEnv
 
@@ -147,6 +148,75 @@ class OriginTests(unittest.TestCase):
         self.assertEqual([r["events"][-2]["reason"] for r in out], ["yao9", "kaze4", "kan4", "reach4", "ron3"])
         out = review._convert_majsoul(dict(rounds=[dict(rounds[2], index=0)]))["rounds"]
         self.assertEqual((out[0]["idx"], out[0]["paishan"]), (0, "local"))
+
+    def test_compressed_and_bom_replays_are_decoded_once(self):
+        raw = json.dumps(dict(name=["A", "B", "C", "D"], log=[tenhou(52, 60)])).encode()
+        expected = review.load_paipu_bytes(raw)
+        for payload in (raw, b"\xef\xbb\xbf" + raw):
+            compressed = gzip.compress(payload)
+            self.assertEqual(review.detect_paipu_format(compressed), "tenhou_json")
+            with patch.object(json, "loads", wraps=json.loads) as parse, \
+                    patch.object(gzip, "decompress", wraps=gzip.decompress) as unpack:
+                self.assertEqual(review.load_paipu_bytes(compressed), expected)
+                parse.assert_called_once()
+                unpack.assert_called_once()
+        xml = gzip.compress(b"<mjloggm></mjloggm>")
+        with patch.object(gzip, "decompress", wraps=gzip.decompress) as unpack:
+            self.assertEqual(review.load_paipu_bytes(xml)["source"], "tenhou")
+            unpack.assert_called_once()
+        self.assertEqual(review.detect_paipu_format(xml[:5]), "unknown")
+
+    def test_explicit_dealer_draw_can_be_inside_sorted_hand(self):
+        for dealer in range(4):
+            start, draw = _deal(oya=dealer)
+            cut = dict(type="dahai", actor=dealer, pai=draw["pai"], tsumogiri=False)
+            full = deepcopy(start)
+            full["tehais"][dealer].insert(6, draw["pai"])
+            events = [full, draw, cut]
+            original = deepcopy(events)
+            rd = review._convert_dojo_mjai(dict(rounds=[dict(events=events)]))["rounds"][0]
+            self.assertEqual(review._review_round(rd)["events"][0], start)
+            self.assertTrue(rd["events"][2]["tsumogiri"])
+            self.assertEqual(events, original)
+            expected = replay([start, draw, cut], 2, dealer)["init_state"]["wall"]
+            self.assertEqual(replay(rd["events"], 2, dealer)["init_state"]["wall"], expected)
+
+            ms = dict(index=1, ju=dealer, initialHands=full["tehais"], dorasStart=[start["dora_marker"]],
+                      events=[ms_event("NewRound"), ms_event("DealTile", seat=dealer, tile="0p"),
+                              ms_event("DiscardTile", seat=dealer, tile="0p", moqie=False)])
+            converted = convert(ms)
+            self.assertEqual(converted[0]["tehais"], start["tehais"])
+            self.assertEqual([e for e in converted if e["type"] == "tsumo"], [draw])
+            self.assertEqual(converted[3], dict(cut, tsumogiri=True))
+            self.assertEqual(replay(converted, 3, dealer)["init_state"]["wall"], expected)
+
+    def test_dealer_draw_must_match_tile_color(self):
+        start, draw = _deal()
+        self.assertEqual(draw["pai"], "5pr")
+        start["tehais"][0].append("5p")
+        with self.assertRaisesRegex(ValueError, "庄家首摸"):
+            review._convert_dojo_mjai(dict(rounds=[dict(events=[start, draw])]))
+
+    def test_review_dealer_draw_keeps_source_positions_across_rounds(self):
+        start, draw = _deal(oya=2)
+        cut = dict(type="dahai", actor=2, pai=draw["pai"], tsumogiri=True)
+        embedded = deepcopy(start)
+        embedded["tehais"][2].append(draw["pai"])
+        logs = [[embedded, cut], [embedded, draw, cut], [start, draw, cut],
+                [embedded, dict(cut, action_id=999)]]
+        game = review._convert_dojo_mjai(dict(rounds=[dict(events=events) for events in logs]))
+        original = deepcopy(game)
+        rows = [native_cut("1m"), native_cut(draw["pai"], -20, drawn=True)]
+        model = Mock()
+        model.review_hanchan.return_value = {
+            2: [dict(metadata=dict(event=3*i + 1), actions=rows) for i in range(len(logs))]}
+        report = review.evaluate_game(game, 2, model)
+        self.assertEqual(model.review_hanchan.call_args.args[0][:9], [start, draw, cut]*3)
+        self.assertEqual(report["decisions"], 3)
+        self.assertEqual([r["bad_moves"][0]["ev_idx"] for r in report["rounds"][:3]], [1, 2, 2])
+        self.assertEqual([(u["round_idx"], u["ev_idx"]) for u in report["unscored"]], [(4, 1)])
+        self.assertEqual([r["luck_factors"]["draw_count"] for r in report["rounds"]], [1]*4)
+        self.assertEqual(game, original)
 
     def test_tenhou_json_explicit_draw_reach_and_red(self):
         for number, tile in [(51, "5mr"), (52, "5pr"), (53, "5sr"), (19, "9m")]:

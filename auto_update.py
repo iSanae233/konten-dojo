@@ -271,6 +271,31 @@ def _requirements_met(req: pathlib.Path) -> bool:
     return True
 
 
+def _repair_launcher_eol():
+    """Git can report a clean tree even when cmd.exe cannot parse an LF launcher."""
+    path = ROOT / "启动魂天道场.bat"
+    if not path.is_file() or path.is_symlink() or path.stat().st_nlink > 1:
+        return
+    current = path.read_bytes()
+    normalized = current.replace(b"\r\n", b"\n")
+    crlf = normalized.replace(b"\n", b"\r\n")
+    if current == crlf:
+        return
+    # Only rewrite a tracked launcher whose sole difference is line endings.
+    blob = subprocess.run(["git", "cat-file", "blob", f"HEAD:{path.name}"],
+                          cwd=ROOT, capture_output=True, timeout=5)
+    if blob.returncode or blob.stdout.replace(b"\r\n", b"\n") != normalized:
+        return
+    with tempfile.NamedTemporaryFile(dir=ROOT, delete=False) as tmp:
+        pending = pathlib.Path(tmp.name)
+    try:
+        pending.write_bytes(crlf)
+        if path.read_bytes() == current:
+            os.replace(pending, path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 def _sync_requirements(force=False) -> None:
     req = ROOT / "requirements.txt"
     digest = _sha256_file(req)
@@ -306,7 +331,7 @@ def check_git_update() -> bool | None:
             previous = read_update_status()
             if not previous:
                 _status("skipped", "近期已检查，暂不重复检查")
-            if previous.get("state") != "update_available":
+            if previous.get("state") not in ("update_available", "error"):
                 return None
     except (OSError, ValueError):
         pass
@@ -372,6 +397,8 @@ def main(argv: list[str] | None = None):
         ).returncode
     if repair or "--after-pull" in args or "--weights-only" not in args:
         try:
+            if repair:
+                _repair_launcher_eol()
             _sync_requirements(force=repair)
         except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError) as exc:
             _status("error", "Python 依赖同步失败，请运行更新失败修复.bat", str(exc))
@@ -379,11 +406,13 @@ def main(argv: list[str] | None = None):
             return 1
         if repair and "--weights-only" not in args:
             return 0
-        if updated is False or "--after-pull" in args:
-            _touch_stamp()
     if not ensure_satori_weights():
         _status("error", "模型校验失败，请检查网络或离线模型包", MODEL_TAG)
         return 1
+    # Only cache a successful startup or a completed repair. Otherwise a
+    # successful retry could inherit a stale failure for the next ten minutes.
+    if updated is False or "--after-pull" in args or "--repaired" in args:
+        _touch_stamp()
     if "--after-pull" in args:
         previous = read_update_status()
         _status("updated", "已自动更新至最新版本", previous.get("detail", ""),

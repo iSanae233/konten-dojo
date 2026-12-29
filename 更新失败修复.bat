@@ -1,8 +1,9 @@
 @echo off
-setlocal EnableDelayedExpansion
+setlocal DisableDelayedExpansion
 title Konten Dojo Repair and Update
 chcp 65001 >nul
 pushd "%~dp0" || exit /b 1
+setlocal EnableDelayedExpansion
 
 set "REPO_DIRECT=https://github.com/iqichen/konten-dojo.git"
 set "REPO_MIRROR=https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git"
@@ -72,8 +73,32 @@ echo.
 rem Back up tracked edits only. Leave untracked and ignored user files in place.
 rem Parse before stash or checkout can replace this running script.
 (
+set "BOOTSTRAP="
 git rev-parse --verify HEAD >nul 2>&1
-if not errorlevel 1 (
+if errorlevel 1 (
+    rem An extracted release has no HEAD. Only adopt matching program files.
+    rem Never replace a nonempty index or a conflicting local file.
+    git diff --cached --ita-visible-in-index --quiet --
+    if errorlevel 1 (
+        echo [错误] 仓库尚无提交且暂存区不为空或不可读。请先备份并检查 git status。
+        goto failed
+    )
+    git read-tree origin/main
+    if errorlevel 1 goto failed
+    git diff --exit-code --name-only --diff-filter=d --
+    if errorlevel 1 (
+        git read-tree --empty
+        echo [错误] 本地文件与目标版本不同或无法读取。请将列出的文件移至仓库外备份后重试。
+        goto failed
+    )
+    rem The only changes left are missing files. Let checkout restore them.
+    git add -u -- .
+    if errorlevel 1 (
+        git read-tree --empty
+        goto failed
+    )
+    set "BOOTSTRAP=1"
+) else (
     git stash push -m "auto-backup-before-repair"
     if errorlevel 1 (
         echo [错误] 备份失败，已停止修复，请先手动备份并检查 git status。
@@ -89,6 +114,10 @@ if not errorlevel 1 (
 echo       正在同步程序文件。如有本地修改，可用 git stash list 查看备份。
 git checkout --no-overwrite-ignore -B main origin/main
 if errorlevel 1 (
+    if defined BOOTSTRAP (
+        git rev-parse --verify HEAD >nul 2>&1
+        if errorlevel 1 git read-tree --empty
+    )
     echo [错误] 同步失败。若 Git 提示本地文件冲突，请先将列出的文件移至仓库外备份后重试。
     goto failed
 )

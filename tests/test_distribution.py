@@ -23,13 +23,13 @@ class Distribution(unittest.TestCase):
 
     def test_release_identity(self):
         html = index().body.decode()
-        self.assertEqual((APP_VERSION, MODEL_TAG), ("5.3.3", "satori-3.0"))
+        self.assertEqual((APP_VERSION, MODEL_TAG), ("5.4", "satori-3.0"))
         self.assertEqual(app.version, APP_VERSION)
         self.assertIn(f"魂天道场 v{APP_VERSION} · {MODEL_DISPLAY_NAME}", html)
         self.assertEqual(MajsoulImportJobReq(model_tag=MODEL_TAG).model_tag, MODEL_TAG)
         self.assertEqual(Path(userscript_file().path), ROOT / "integrations/konten-dojo.user.js")
         self.assertIn(MODEL_TAG, Path(userscript_file().path).read_text(encoding="utf-8"))
-        self.assertEqual(api_health()["userscript_version"], "5.1")
+        self.assertEqual(api_health()["userscript_version"], "5.2")
 
     def test_all_rooms_share_eight_four_character_topics(self):
         from backend.puzzle.lesson_selection import ROOM_TOPICS

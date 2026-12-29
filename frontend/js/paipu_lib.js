@@ -584,11 +584,23 @@ async function deletePaipuLibrary(id = paipuLibSelectedId) {
   showToast("已删除 " + deleted.size + " 份牌谱" + (failed ? "，失败 " + failed + " 份" : ""));
 }
 
+async function readSavedEntry(target, url, options) {
+  const current = beginImportRead(target);
+  try {
+    const res = await fetch(url, options);
+    const data = await res.json();
+    if (!res.ok || !data) throw new Error(data?.detail || "无法读取存档");
+    return current() ? data : null;
+  } catch (err) {
+    if (current()) throw err;
+    return null;
+  }
+}
+
 async function openSavedMistakeSet(entryId, itemIndex = 0, mode = "puzzle") {
   try {
-    const res = await fetch("/api/paipu/open_mistake_set/" + encodeURIComponent(entryId), {method:"POST"});
-    const job = await res.json();
-    if (!res.ok) throw new Error(job.detail || "无法还原错题集");
+    const job = await readSavedEntry(mode, "/api/paipu/open_mistake_set/" + encodeURIComponent(entryId), {method:"POST"});
+    if (!job) return;
     if (!job.items?.[itemIndex]) throw new Error("未找到这道错题");
     if (mode === "play") return await loadMajsoulPlayTurn(job.job_id, itemIndex, job.wall_mode);
     await startMajsoulMistakeJob(job, itemIndex);
@@ -599,10 +611,10 @@ async function openSavedMistakeSet(entryId, itemIndex = 0, mode = "puzzle") {
 
 async function openSavedDojoEntry(entryId, targetTab) {
   try {
-    const res = await fetch(`/api/paipu/file/${encodeURIComponent(entryId)}`);
-    if (!res.ok) throw new Error(await res.text());
-    const { payload } = await res.json();
     const tgt = targetTab === "play" ? "play" : "puzzle";
+    const saved = await readSavedEntry(tgt, "/api/paipu/file/" + encodeURIComponent(entryId));
+    if (!saved) return;
+    const {payload} = saved;
     if (tgt === "puzzle") switchTab(tgt, false);
     await applyImportedJson(payload, tgt);
   } catch (e) {
@@ -635,7 +647,7 @@ async function reviewSavedPaipu(entryId) {
 
 async function openSavedMajsoulEntry(entryId, mode, povSeat = null, itemIndex = null) {
   try {
-    const res = await fetch("/api/paipu/open_majsoul", {
+    const job = await readSavedEntry(mode, "/api/paipu/open_majsoul", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -646,8 +658,7 @@ async function openSavedMajsoulEntry(entryId, mode, povSeat = null, itemIndex = 
         wall_mode: "original",
       }),
     });
-    const job = await res.json();
-    if (!res.ok) throw new Error(job.detail || "无法创建复盘任务");
+    if (!job) return;
     if (mode === "play") {
       showToast(`正在还原局面（${wallLabel(job)}）`);
       await loadMajsoulPlayTurn(job.job_id, 0, "original");

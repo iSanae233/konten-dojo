@@ -155,7 +155,11 @@ async function convertPlayToPuzzle() {
   const built = buildCurrentExportPayload();
   if (!built || !built.payload) return;
   switchTab("puzzle", false);
-  await applyImportedJson(built.payload);
+  try {
+    await applyImportedJson(built.payload);
+  } catch (e) {
+    showToast("转何切失败：" + (e.message || e));
+  }
 }
 
 const prefetchClient = globalThis.crypto?.randomUUID?.() || Date.now() + "-" + Math.random();
@@ -586,6 +590,7 @@ async function applyImportedJson(data, targetTab = null) {
       "actual_idx", "actual_id", "actual_label"].filter(k => Object.hasOwn(data.replay, k)).map(k => [k, data.replay[k]]));
   if (replay) replay.steps ??= [];
   if (!saved && !replay) throw new Error(`这份存档缺少有效的 ${SATORI_DISPLAY_NAME} 评分和回放数据，无法重新评估。`);
+  ++importReadVersion;
   const resolvedTab = targetTab || (
     activeTab === "play"
       ? "play"
@@ -605,6 +610,7 @@ async function applyImportedJson(data, targetTab = null) {
   // Target tab is "puzzle" (何切)
   stopRollout();
   if (msJob) exitMajsoulQueue(true);
+  if (pzLoading) cancelPuzzleRequest();
   if (activeTab !== "puzzle") switchTab("puzzle", false);
   syncCurrentPuzzleHistory();
   if (saved && !replay) {
@@ -691,34 +697,64 @@ async function applyImportedJson(data, targetTab = null) {
 
   const before = pzData;
   showToast(legacy ? `正在还原旧版回放，由 ${SATORI_DISPLAY_NAME} 重新评分…` : `正在还原牌局，由 ${SATORI_DISPLAY_NAME} 重新评分…`);
-  const res = await fetch("/api/import_as_puzzle", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...replay, max_choices: pzNumChoices }),
-  });
-  if (!res.ok) throw new Error(await res.text());
-  const next = checkedSatori(await res.json());
-  if (pzData !== before) return;
-  if (data.stage_key === "all") {
-    next.stage = next.lesson_topic = "all";
-    next.stage_cn = "综合演练";
-    next.contrast_action_id = next.ranked[1]?.action_id;
-    next.ranked.forEach((o, i) => { o.is_contrast = i === 1; });
-  }
-  pzData = next;
-  resetPuzzlePicks();
-  pushPuzzleToHistory();
-  renderPuzzle();
+  const token = beginPuzzleRequest("还原中…");
+  try {
+    const res = await fetch("/api/import_as_puzzle", {
+      method: "POST",
+      signal: puzzleAbortController?.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...replay, max_choices: pzNumChoices }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const next = checkedSatori(await res.json());
+    if (token !== puzzleRequest || pzData !== before) return;
+    if (data.stage_key === "all") {
+      next.stage = next.lesson_topic = "all";
+      next.stage_cn = "综合演练";
+      next.contrast_action_id = next.ranked[1]?.action_id;
+      next.ranked.forEach((o, i) => { o.is_contrast = i === 1; });
+    }
+    pzData = next;
+    resetPuzzlePicks();
+    pushPuzzleToHistory();
+    renderPuzzle();
 
-  showToast(`${SATORI_DISPLAY_NAME} 已重评 ${pzData.board.round_label} 第 ${pzData.turn} 巡`);
+    showToast(`${SATORI_DISPLAY_NAME} 已重评 ${pzData.board.round_label} 第 ${pzData.turn} 巡`);
+  } catch (e) {
+    if (token !== puzzleRequest) return;
+    if (pzData !== before) throw e;
+    // A superseded generation may already have cleared the old options.
+    if (pzHistory[pzHistIdx]) restorePuzzleFromHistory(pzHistIdx);
+    else {
+      const panel = document.getElementById("pzAnswerPanel");
+      if (panel) panel.textContent = "还原失败，请重新导入或点「下一题」。";
+    }
+    throw e;
+  } finally {
+    if (token === puzzleRequest) finishPuzzleRequest();
+  }
+}
+
+// A library fetch and a local file read can both precede a puzzle request.
+// Preserve the user's selection order across these independent entry points.
+let importReadVersion = 0;
+function beginImportRead(target) {
+  const read = ++importReadVersion;
+  const tab = activeTab, request = puzzleRequest, game = gState;
+  return () => read === importReadVersion && activeTab === tab &&
+    (target === "play" ? gState === game : puzzleRequest === request);
 }
 
 async function importJsonFile(file) {
   if (!file) return;
+  const current = beginImportRead(activeTab);
   try {
     const text = await file.text();
     let data = null;
     try { data = JSON.parse(text); } catch (_) {}
+    // A large local file can finish reading after another drop or filter change.
+    // Library imports are independent of the visible puzzle.
+    if (!current() && data?.kind !== "mistake_set" && data?.format !== "konten-dojo-paipu-bundle") return;
     if (!data) throw new Error("文件不是有效的 JSON 格式");
     await applyImportedJson(data);
   } catch (e) {
@@ -894,13 +930,11 @@ function clearMajsoulPlayBar() {
 
 async function loadMajsoulMistakeItem(idx) {
   if (!msJob || !msJob.items || idx < 0 || idx >= msJob.items.length || pzLoading) return;
-  const token = beginPuzzleRequest();
+  const token = beginPuzzleRequest("还原中…");
   const before = pzData;
   stopRollout();
   msPendingIdx = idx;
   renderMajsoulQueueBar();
-  const btn = document.getElementById("genPuzzleBtn");
-  if (btn) { btn.textContent = "还原中…"; btn.disabled = true; }
   try {
     if (
       msPrewarmed &&
@@ -943,15 +977,8 @@ async function loadMajsoulMistakeItem(idx) {
     showToast("局面还原失败：" + (e.message || e));
   } finally {
     if (token !== puzzleRequest) return;
-    puzzleAbortController = null;
     msPendingIdx = null;
-    pzLoading = false;
-    const prev = document.getElementById('prevPzBtn');
-    if (prev) prev.disabled = pzHistIdx <= 0;
-    if (btn) {
-      btn.textContent = (msJob && msJobIdx + 1 < msJob.items.length) ? "下一错题 →" : "下一题 →";
-      btn.disabled = false;
-    }
+    finishPuzzleRequest(msJob && msJobIdx + 1 < msJob.items.length ? "下一错题 →" : "下一题 →");
     renderMajsoulQueueBar();
   }
 }

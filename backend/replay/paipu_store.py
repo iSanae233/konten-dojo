@@ -7,6 +7,7 @@ JSON index so the right-sidebar Paipu Library opens in 0ms even with dozens of M
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import threading
 import time
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 from backend import ROOT
@@ -42,9 +44,17 @@ def _migrate_legacy_replays_unlocked():
     if _legacy_migrated:
         return
     _legacy_migrated = True
+    # The legacy directory is a backup. Once merged, it must not silently
+    # restore entries that were deleted from the current library on purpose.
     if not LEGACY_REPLAYS_DIR.is_dir():
         return
     try:
+        # Remember each successful import separately. An incomplete backup may
+        # acquire a missing file later without bringing deleted files back.
+        manifest = REPLAYS_DIR / ".legacy-migrated.json"
+        done = set()
+        if manifest.is_file() and INDEX_PATH.is_file():
+            done = {Path(rel) for rel in json.loads(manifest.read_text(encoding="utf-8"))}
         copied = 0
         for sub in ("majsoul", "puzzles", "plays"):
             src_dir = LEGACY_REPLAYS_DIR / sub
@@ -53,7 +63,7 @@ def _migrate_legacy_replays_unlocked():
             dst_dir = REPLAYS_DIR / sub
             dst_dir.mkdir(parents=True, exist_ok=True)
             for item in src_dir.iterdir():
-                if not item.is_file():
+                if Path(sub, item.name) in done or not item.is_file():
                     continue
                 target = dst_dir / item.name
                 if not target.exists():
@@ -67,17 +77,20 @@ def _migrate_legacy_replays_unlocked():
                 cur_entries = []
                 if INDEX_PATH.is_file():
                     raw_cur = json.loads(INDEX_PATH.read_text(encoding="utf-8"))
-                    if isinstance(raw_cur, list):
-                        cur_entries = raw_cur
+                    if not isinstance(raw_cur, list) or not all(isinstance(e, dict) for e in raw_cur):
+                        raise ValueError("当前存档索引无效，已停止迁移")
+                    cur_entries = raw_cur
                 seen_ids = {e.get("id") for e in cur_entries if isinstance(e, dict) and e.get("id")}
                 seen_paths = {e.get("rel_path") for e in cur_entries if isinstance(e, dict) and e.get("rel_path")}
                 added = []
+                migrated = set()
                 for e in legacy_entries:
                     if not isinstance(e, dict):
                         continue
                     rel = e.get("rel_path")
-                    if not rel or not (REPLAYS_DIR / rel).is_file():
+                    if not isinstance(rel, str) or not rel or Path(rel) in done or not (REPLAYS_DIR / rel).is_file():
                         continue
+                    migrated.add(Path(rel))
                     if e.get("id") in seen_ids or rel in seen_paths:
                         continue
                     added.append(e)
@@ -85,11 +98,10 @@ def _migrate_legacy_replays_unlocked():
                         seen_ids.add(e["id"])
                     seen_paths.add(rel)
                 if added:
-                    merged = cur_entries + added
-                    tmp = INDEX_PATH.with_suffix(".tmp")
-                    tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
-                    os.replace(tmp, INDEX_PATH)
+                    _save_index_unlocked(cur_entries + added)
                     print(f"[牌谱] 已自动迁移旧版牌谱 {len(added)} 条至 data/replays/", flush=True)
+                if migrated:
+                    _save_json_unlocked(manifest, sorted(p.as_posix() for p in done | migrated))
         elif copied:
             print(f"[牌谱] 已自动迁移旧版牌谱文件 {copied} 个至 data/replays/", flush=True)
     except Exception as exc:
@@ -129,9 +141,30 @@ def _load_index_unlocked() -> List[dict]:
 
 def _save_index_unlocked(entries: List[dict]):
     _ensure_dirs()
-    tmp = INDEX_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, INDEX_PATH)
+    _save_json_unlocked(INDEX_PATH, entries)
+
+
+def _save_json_unlocked(path, data):
+    tmp = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _insert_entry_unlocked(entries, entry, raw):
+    """Publish the index last. A failed save must not leave a new orphan file."""
+    path = REPLAYS_DIR / entry["rel_path"]
+    out = path.open("xb")
+    try:
+        with out:
+            out.write(raw)
+        _save_index_unlocked([entry, *entries])
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
 
 
 _DECISION_FIELDS = ("match_rate", "decisions", "best_count", "wins", "deal_ins")
@@ -199,7 +232,10 @@ def _normalize_tags(raw):
     return tags
 
 
-def _metadata(entry):
+def _metadata(entry, overrides=None):
+    # Omitted fields in legacy imports preserve existing tags and stars.
+    if overrides:
+        entry = {**entry, **{k: overrides[k] for k in ("starred", "tags") if overrides.get(k) is not None}}
     return dict(starred=entry.get("starred") is True, tags=_normalize_tags(entry.get("tags")))
 
 
@@ -243,15 +279,22 @@ def _update_meta_unlocked(entries, entry, starred, tags):
     return _visible_entry(entry)
 
 
-def archive_majsoul(raw_bytes: bytes, review_res: dict, source_uuid: str = "", source: str = "majsoul") -> dict:
+def _replay_content(raw):
+    """Inspect the same content as review while retaining the original archive bytes."""
+    data = gzip.decompress(raw) if raw.startswith(b"\x1f\x8b") else raw
+    return data, data.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<")
+
+
+def archive_majsoul(raw_bytes: bytes, review_res: dict, source_uuid: str = "", source: str = "majsoul",
+                    *, import_meta=None) -> dict:
     """Auto-archive a reviewed Majsoul or Tenhou replay into `data/replays/majsoul/` (deduplicated by uuid)."""
-    _ensure_dirs()
-    is_xml = raw_bytes.lstrip()[:1] == b"<"
-    try:
-        parsed = {} if is_xml else json.loads(raw_bytes.decode("utf-8"))
-    except Exception:
-        parsed = {}
-    ms_uuid = str(source_uuid or parsed.get("uuid") or "").strip()
+    content, is_xml = _replay_content(raw_bytes)
+    if not source_uuid and not is_xml:
+        try:
+            source_uuid = json.loads(content).get("uuid")
+        except (ValueError, AttributeError):
+            pass
+    ms_uuid = str(source_uuid or "").strip()
     short_id = _safe_name(ms_uuid.split("-")[-1] if ms_uuid else uuid.uuid4().hex[:6], 8)
 
     pov_seat = int(review_res.get("pov_seat", 0))
@@ -291,7 +334,7 @@ def archive_majsoul(raw_bytes: bytes, review_res: dict, source_uuid: str = "", s
         entry = {
             "id": entry_id,
             "category": "majsoul",
-            **_metadata(previous),
+            **_metadata(previous, import_meta),
             "model_tag": review_res.get("model_tag"),
             "source": src,
             **{k: review_res[k] for k in ("is_hanchan", "wall_provenance") if k in review_res},
@@ -310,10 +353,7 @@ def archive_majsoul(raw_bytes: bytes, review_res: dict, source_uuid: str = "", s
             "bad_count": pov_data["bad_count"],
             "seats": compact_seats,
         }
-        with new_file.open("xb") as out:
-            out.write(raw_bytes)
-        entries.insert(0, entry)
-        _save_index_unlocked(entries)
+        _insert_entry_unlocked(entries, entry, raw_bytes)
         for old_file in old_files:
             if old_file != new_file:
                 try:
@@ -359,7 +399,7 @@ def refresh_review(entry_id: str, raw_bytes: bytes, review_res: dict) -> dict:
         return entry
 
 
-def save_dojo_snapshot(payload: dict, category: str) -> dict:
+def save_dojo_snapshot(payload: dict, category: str, *, import_meta=None) -> dict:
     """Save a Dojo puzzle or live-play snapshot JSON into `data/replays/puzzles/` or `data/replays/plays/`."""
     cat = "puzzle" if category == "puzzle" else "play"
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -378,22 +418,19 @@ def save_dojo_snapshot(payload: dict, category: str) -> dict:
         title = f"{rd_lbl} · 第{turn}巡"
         subtitle = sc_str or "全局存档"
 
-    return _save_snapshot(payload, cat, entry_id, fname, title, subtitle)
+    return _save_snapshot(payload, cat, entry_id, fname, title, subtitle, import_meta=import_meta)
 
 
-def _save_snapshot(payload, cat, entry_id, fname, title, subtitle, **metadata):
+def _save_snapshot(payload, cat, entry_id, fname, title, subtitle, *, import_meta=None, **metadata):
     rel_path = f"{SUBDIRS[cat].name}/{fname}"
 
     raw = json.dumps(payload, ensure_ascii=False, indent=None if cat == "mistake_set" else 2)
     with _lock:
         entries = _load_index_unlocked()
-        with (REPLAYS_DIR / rel_path).open("x", encoding="utf-8") as out:
-            out.write(raw)
         entry = {
             "id": entry_id,
             "category": cat,
-            "starred": False,
-            "tags": [],
+            **_metadata(import_meta or {}),
             "model_tag": payload.get("model_tag") or payload.get("model"),
             "filename": fname,
             "rel_path": rel_path,
@@ -403,8 +440,7 @@ def _save_snapshot(payload, cat, entry_id, fname, title, subtitle, **metadata):
             "subtitle": subtitle,
             **metadata,
         }
-        entries.insert(0, entry)
-        _save_index_unlocked(entries)
+        _insert_entry_unlocked(entries, entry, raw.encode("utf-8"))
     return entry
 
 
@@ -537,7 +573,7 @@ def _mistake_ledger(payload, job):
             "bad_count": len(payload["items"]), "mistake_count": len(payload["items"])}
 
 
-def save_mistake_set(payload, *, job=None):
+def save_mistake_set(payload, *, job=None, import_meta=None):
     restored = mistake_job(payload)
     ledger = _mistake_ledger(payload, job or restored)
     payload = dict(payload, **ledger)
@@ -547,7 +583,7 @@ def save_mistake_set(payload, *, job=None):
     count = ledger["mistake_count"]
     entry_id = f"ms_{uuid.uuid4().hex[:12]}"
     return _save_snapshot(payload, "mistake_set", entry_id, f"{entry_id}.json", title, f"{count}道错题",
-                          source=source, room=room, pov_seat=payload["pov_seat"],
+                          import_meta=import_meta, source=source, room=room, pov_seat=payload["pov_seat"],
                           is_hanchan=payload["is_hanchan"], **ledger)
 
 
@@ -594,8 +630,9 @@ def load_entry_bytes(entry_id: str) -> Tuple[dict, bytes]:
 
 def load_entry_payload(entry_id):
     meta, raw = load_entry_bytes(entry_id)
+    content, is_xml = _replay_content(raw)
     payload = (dict(format="tenhou-xml", content_b64=base64.b64encode(raw).decode("ascii"))
-               if raw.lstrip().startswith(b"<") else json.loads(raw))
+               if is_xml else json.loads(content))
     if meta.get("model_tag") != MODEL_TAG:
         meta = dict(meta, read_only=True)
     return meta, payload
@@ -624,17 +661,19 @@ def import_entry(item, review_and_archive=None):
                                       pov_override=item.get("pov_seat"))
         if entry is None:
             raise ValueError("牌谱归档失败")
+        # Older injected callbacks only accept source and pov_override.
+        if _metadata(entry, item) != _metadata(entry):
+            entry = update_meta(entry["id"], item.get("starred"), item.get("tags"))
+            if entry is None:
+                raise ValueError("牌谱元数据更新失败")
     elif category == "mistake_set":
-        entry = save_mistake_set(payload)
+        entry = save_mistake_set(payload, import_meta=item)
     elif category in ("play", "puzzle"):
-        entry = save_dojo_snapshot(payload, category)
+        entry = save_dojo_snapshot(payload, category, import_meta=item)
     else:
         raise ValueError("无效的牌谱分类")
-    starred, tags = item.get("starred"), item.get("tags")
-    if starred is not None or tags is not None:
-        entry = update_meta(entry["id"], starred, tags)
-        if entry is None:
-            raise ValueError("牌谱元数据更新失败")
+    if item.get("starred") is not None or item.get("tags") is not None:
+        return _visible_entry(entry)
     return entry
 
 
@@ -652,11 +691,12 @@ def delete_entry(entry_id: str) -> bool:
         if not meta:
             return False
         fpath = REPLAYS_DIR / meta["rel_path"]
-        if fpath.is_file():
-            try:
-                fpath.unlink()
-            except Exception:
-                pass
-        entries = [e for e in entries if e.get("id") != entry_id]
-        _save_index_unlocked(entries)
+        # A failed index commit must leave the payload intact. The lock keeps
+        # readers out until a failed unlink has restored the original index.
+        _save_index_unlocked([e for e in entries if e.get("id") != entry_id])
+        try:
+            fpath.unlink(missing_ok=True)
+        except OSError:
+            _save_index_unlocked(entries)
+            raise
     return True

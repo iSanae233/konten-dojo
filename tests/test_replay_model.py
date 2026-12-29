@@ -1,4 +1,6 @@
 """Local temporary replay library only. No model weights or user data."""
+import base64
+import gzip
 import json
 from pathlib import Path
 import tempfile
@@ -301,6 +303,27 @@ class ArchiveSourceTests(unittest.TestCase):
         snapshot, game = store.import_bundle(bundle, archive)
         self.assertEqual((snapshot["starred"], snapshot["tags"]), (False, []))
         self.assertEqual((game["starred"], game["tags"]), (True, ["立直"]))
+
+    def test_compressed_json_preserves_uuid_metadata_and_export(self):
+        original = store.archive_majsoul(RAW, review())
+        store.update_meta(original["id"], True, ["test"])
+        for raw in (b"\xef\xbb\xbf" + RAW, gzip.compress(RAW), gzip.compress(b"\xef\xbb\xbf" + RAW)):
+            entry = store.archive_majsoul(raw, review())
+            self.assertEqual(entry["id"], original["id"])
+            self.assertEqual(entry["ms_uuid"], "synthetic-sample")
+            self.assertEqual(store.load_entry_bytes(entry["id"])[1], raw)
+            item, = store.export_bundle()["entries"]
+            self.assertTrue(item["starred"])
+            self.assertEqual(item["tags"], ["test"])
+            self.assertEqual(item["payload"], json.loads(RAW))
+
+    def test_compressed_xml_export_preserves_original_bytes(self):
+        raw = gzip.compress(b"\xef\xbb\xbf<mjloggm/>")
+        row = store.archive_majsoul(raw, review())
+        self.assertEqual(row["source"], "tenhou")
+        item, = store.export_bundle()["entries"]
+        self.assertEqual(item["payload"]["format"], "tenhou-xml")
+        self.assertEqual(base64.b64decode(item["payload"]["content_b64"]), raw)
 
     def test_xml_bundle_subset_and_metadata(self):
         raw = b"<mjloggm/>"

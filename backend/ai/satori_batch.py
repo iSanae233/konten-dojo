@@ -1,6 +1,6 @@
 """Bounded four-seat actor rollout. A shard owns its rows until the next yield."""
 from concurrent.futures import ThreadPoolExecutor, wait
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from copy import deepcopy
 import logging
 from threading import Condition, Event, RLock, Timer, get_ident
@@ -61,19 +61,31 @@ class _RolloutSlot:
         return None
 
     def finish(self, token, model=None, lane=None):
+        discard = False
         with self.cv:
             if self.active is not token:
                 return
             if lane is not None and not lane._closed:
-                model._actor_scheduler = lane
-                self.idle = model
-                # A cancelled callback may already be waiting for this lock.
-                timer = Timer(60., lambda: self.evict(model, timer))
-                timer.daemon = True
-                self._timer = timer
-                timer.start()
-            self.active = self.thread = None
-            self.cv.notify_all()
+                # Publish the idle lane only after its eviction timer starts.
+                try:
+                    timer = Timer(60., lambda: self.evict(model, timer))
+                    timer.daemon = True
+                    timer.start()
+                except (RuntimeError, OSError, MemoryError):
+                    discard = True
+                else:
+                    self._timer = timer
+                    model._actor_scheduler = lane
+                    self.idle = model
+            if not discard:
+                self.active = self.thread = None
+                self.cv.notify_all()
+                return
+        # Keep the lease until native memory is released, outside the condition.
+        try:
+            lane.release()
+        finally:
+            self.finish(token)
 
     def forget(self, model, lane):
         with self.cv:
@@ -183,8 +195,17 @@ class CudaBatchRunner:
             self.close()
             raise
 
+    def step_batch(self, cells_batch, mask_batch, need_outcome=False, *, active=None):
+        # The native runner otherwise allocates lazily, bypassing the lease,
+        # memory budget and inference_mode guard of this facade.
+        if not self._runner.n:
+            self.alloc(len(cells_batch))
+        return self._runner.step_batch(cells_batch, mask_batch, need_outcome, active=active)
+
     def iter_batches(self, seats, *, group_size=4, root=None):
         import torch
+        if root is self:
+            raise ValueError("Incompatible rollout root")
         batches = self._runner.iter_batches(seats, group_size=group_size, root=root)
         self._claim()
         try:
@@ -201,9 +222,10 @@ class CudaBatchRunner:
             raise
 
     def close(self):
-        if self._lease is not None:
-            self._lease()
-            self._lease = None
+        # finalize() becomes inactive even when its callback raises.
+        lease, self._lease = self._lease, None
+        if lease is not None:
+            lease()
 
 
 class RolloutScheduler(AbstractContextManager):
@@ -458,10 +480,12 @@ class RolloutScheduler(AbstractContextManager):
         return choices
 
     def _drop_views(self):
-        for proj in self._projectors:
-            proj.close()
-        self._projectors.clear()
+        projectors, self._projectors = self._projectors, []
         self.size = 0
+        # Attempt every close, even if a previous native handle failed.
+        with ExitStack() as cleanup:
+            for proj in reversed(projectors):
+                cleanup.callback(proj.close)
 
     def _views(self, n):
         self._drop_views()
@@ -535,25 +559,29 @@ class RolloutScheduler(AbstractContextManager):
                     self._views(len(real))
                     if prefix:
                         # The DLL has no projector.clone(). Replay CPU state only.
-                        self._restore(prefix)
+                        self._restore((proj, i % 4, prefix) for i, proj in enumerate(self._projectors))
                     self._last = [deepcopy(self.root_actions[i % 4]) if prefix else None
                                   for i in range(self.size)]
                 yield real
         finally:
             with self._lock:
-                self._release_shard()
-                self._iterating = False
+                try:
+                    self._release_shard()
+                finally:
+                    self._iterating = False
 
-    def _restore(self, prefix):
-        def replay(item):
-            i, proj = item
-            for event in prefix:
+    def _restore(self, jobs):
+        def replay(job):
+            proj, seat, history = job
+            for event in history:
                 self._check()
-                project(proj, event, i % 4, False)
+                # Only projector state survives. Reuse one scratch frame per
+                # projector, unlike scoring where all frames must stay alive.
+                project(proj, event, seat, False, buffer_slot=0)
         futures = []
         try:
-            for item in enumerate(self._projectors):
-                futures.append(self._pool.submit(replay, item))
+            for job in jobs:
+                futures.append(self._pool.submit(replay, job))
             for f in futures:
                 f.result()
         finally:
@@ -695,19 +723,7 @@ class RolloutScheduler(AbstractContextManager):
                             self._last[i] = self._last[src]
                             jobs.append((self._projectors[i], seat, history))
 
-                def restore(job):
-                    proj, seat, history = job
-                    for raw in history:
-                        self._check()
-                        project(proj, raw, seat, False)
-                futures = []
-                try:
-                    for job in jobs:
-                        futures.append(self._pool.submit(restore, job))
-                    for future in futures:
-                        future.result()
-                finally:
-                    wait(futures)
+                self._restore(jobs)
             return menus
 
 
@@ -729,19 +745,24 @@ class RolloutScheduler(AbstractContextManager):
 
     def _release_shard(self):
         with self._lock:
-            self._drop_views()
-            allocated = self._runner is not None or self._root is not None
-            for runner in (self._runner, self._root):
-                if runner is not None:
-                    runner.close()
-            self._runner = self._root = self.root_actions = None
-            self._last = []
-            if self.cuda:
-                self._inputs = None
-                if allocated:
+            try:
+                allocated = self._runner is not None or self._root is not None
+                # Detach both runners before closing either one. A failed close
+                # must not leave stale state or prevent closing the other ring.
+                with ExitStack() as cleanup:
+                    if self._root is not None:
+                        cleanup.callback(self._root.close)
+                    if self._runner is not None:
+                        cleanup.callback(self._runner.close)
+                    self._runner = self._root = self.root_actions = self._inputs = None
+                    self._last = []
+                    self._drop_views()
+                if self.cuda and allocated:
                     import torch
                     torch.cuda.empty_cache()
-                GPU_ROLLOUT_SLOT.finish(self)
+            finally:
+                if self.cuda:
+                    GPU_ROLLOUT_SLOT.finish(self)
 
     def cancel(self):
         self._cancel.set()
@@ -751,13 +772,14 @@ class RolloutScheduler(AbstractContextManager):
         self._cancel.set()
         with self._lock:
             if not self._closed:
-                self._release_shard()
-                self._pool.shutdown(wait=True, cancel_futures=True)
-                self._inputs = None
-                self.engine = None
-                self._closed = True
-                if self.cuda:
-                    GPU_ROLLOUT_SLOT.forget(self.model, self)
+                try:
+                    self._release_shard()
+                finally:
+                    self._pool.shutdown(wait=True, cancel_futures=True)
+                    self.engine = None
+                    self._closed = True
+                    if self.cuda:
+                        GPU_ROLLOUT_SLOT.forget(self.model, self)
 
     close = release
 

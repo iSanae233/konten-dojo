@@ -16,7 +16,7 @@ from riichienv import ActionType
 from backend.ai.satori_actions import resolve_legal
 from backend.engine.board_utils import find_legal_idx
 from backend.replay.review_paipu import load_paipu_bytes
-from backend.replay.recorded_actions import nine_terminals
+from backend.replay.recorded_actions import nine_terminals, split_dealer_hand
 
 
 def paishan_to_wall_ids(ps_str: str) -> List[int]:
@@ -114,6 +114,10 @@ def _synthesize_wall_from_events(rd: dict) -> List[int]:
     sk = evs[0]
     oya = _first_int(rd.get("oya"), sk.get("oya"))
     tehais = sk.get("tehais") or [[], [], [], []]
+    implicit_draw = None
+    if len(tehais[oya]) == 14:
+        tehais = list(tehais)
+        tehais[oya], implicit_draw = split_dealer_hand(tehais[oya], evs, oya)
     wall: List[Optional[int]] = [None] * 136
     used: set = set()
 
@@ -138,11 +142,9 @@ def _synthesize_wall_from_events(rd: dict) -> List[int]:
     # Some MJAI producers include the dealer draw in the starting hand,
     # sometimes also repeating it as an explicit tsumo.
     draw_cursor = 52
-    if len(tehais[oya]) == 14:
-        first = next((e for e in evs[1:] if e["type"] not in ("none", "dora")), {})
-        if first.get("type") != "tsumo" or first.get("actor") != oya:
-            wall[52] = _mjai_to_tid(tehais[oya][13], used)
-            draw_cursor += 1
+    if implicit_draw is not None:
+        wall[52] = _mjai_to_tid(implicit_draw, used)
+        draw_cursor += 1
     rinshan_cursor = 135
     after_kan = False
     for ev in evs[1:]:

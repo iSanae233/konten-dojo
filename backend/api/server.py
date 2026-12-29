@@ -1,7 +1,7 @@
 import base64
 from contextlib import asynccontextmanager
 from collections import OrderedDict
-from functools import wraps
+from functools import partial, wraps
 import gzip
 import json
 import os
@@ -217,7 +217,7 @@ def api_state():
 @app.post("/api/new_game")
 def api_new_game(req: NewGameReq):
     sess = GameSession(req.game_mode, req.difficulties, req.auto_riichi_tsumogiri)
-    return _replace_session(sess, sess.get_ui_state())
+    return _replace_session(sess, sess.get_ui_state(), req)
 
 
 @app.post("/api/action")
@@ -412,6 +412,7 @@ def _review_and_archive_paipu(
     source_uuid: str = "",
     source: str = "majsoul",
     pov_override: Optional[int] = None,
+    import_meta: Optional[dict] = None,
 ) -> tuple[dict, Optional[dict]]:
     """Unified review + cache + archive pipeline shared by Tampermonkey upload and URL import."""
     game = load_paipu_bytes(raw_bytes)
@@ -424,7 +425,7 @@ def _review_and_archive_paipu(
     entry = None
     try:
         entry = paipu_store.archive_majsoul(raw_bytes, res, source_uuid=source_uuid,
-                                           source=game.get("source", source))
+                                           source=game.get("source", source), import_meta=import_meta)
         if not entry or not entry.get("id"):
             raise ValueError("缺少归档编号")
         res.update(archived_id=entry["id"], archive_ok=True, archive_error=None)
@@ -495,7 +496,9 @@ def api_paipu_list(category: str = "all"):
 @app.post("/api/paipu/save")
 def api_paipu_save(req: SavePaipuReq):
     try:
-        entry = paipu_store.import_entry(vars(req), _review_and_archive_paipu)
+        # Publish metadata in the same index commit as the archived payload.
+        review = partial(_review_and_archive_paipu, import_meta={"starred": req.starred, "tags": req.tags})
+        entry = paipu_store.import_entry(vars(req), review)
         return {"ok": True, "entry": entry, "archived_id": entry["id"], "archive_ok": True, "archive_error": None}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -530,7 +533,10 @@ def api_paipu_meta(entry_id: str, req: PaipuMetaReq):
 
 @app.delete("/api/paipu/{entry_id}")
 def api_paipu_delete(entry_id: str):
-    ok = paipu_store.delete_entry(entry_id)
+    try:
+        ok = paipu_store.delete_entry(entry_id)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="删除存档失败，请检查文件占用和磁盘权限") from exc
     if not ok:
         raise HTTPException(status_code=404, detail="未找到该牌谱记录")
     return {"ok": True}

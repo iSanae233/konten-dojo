@@ -148,13 +148,14 @@ async function run(browser) {
     assert(text.includes(grade) && text.includes(d.pick.label) && (ok || text.includes(d.other.label)), text);
     assert(!text.includes("本巡尚未选择"));
     assert.equal(await coach.locator("[data-hand-tiles]").count(), 0);
-    assert.equal(await coach.locator(".pz-score-row").count(), ok ? 1 : 2);
-    assert.equal(await coach.locator(".pz-score-head b").innerText(), "satori-3.0 推荐度");
+    assert.equal(await coach.locator(".pz-score-row").count(), 2);
+    assert.equal(await coach.locator(".pz-score-row.mine").count(), 1);
+    assert.equal(await coach.locator(".pz-score-head b").innerText(), "Satori 3.0 推荐度");
     assert(await coach.locator(".pz-diff-card").evaluate(el =>
       getComputedStyle(el).borderLeftWidth === "0px" && el.querySelector(".pz-scores").clientWidth === el.clientWidth));
     assert.equal(await coach.locator(".pz-comparison").count(), 1);
     assert.equal(await coach.locator(".pz-public-metric").count(),4);
-    assert.equal(await coach.locator("#playDeepBtn").count(), ok ? 0 : 1);
+    assert.equal(await coach.locator("#playDeepBtn").count(), d.puzzle_id ? 1 : 0);
     const overflow = await coach.evaluate(root => [root, ...root.querySelectorAll(
       ".pz-score-row,.pz-diagram-row"
     )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.id || el.className));

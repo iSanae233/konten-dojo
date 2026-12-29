@@ -76,7 +76,7 @@ async function run(browser) {
     }
     assert(await title.isHidden());
     assert.equal(await panel.locator(".mine .pz-score-grade").innerText(), grades[expected]);
-    assert.equal(await panel.locator(".pz-score-head b").innerText(), "satori-3.0 推荐度");
+    assert.equal(await panel.locator(".pz-score-head b").innerText(), "Satori 3.0 推荐度");
     assert.doesNotMatch(await panel.innerText(), /ΔQ|与首选一致/);
     assert.equal(await options.count(), ranked.length);
     assert.equal(await panel.locator(".pz-choice.mine").count(), 1);

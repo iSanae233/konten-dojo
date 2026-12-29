@@ -30,7 +30,7 @@ async function run(browser) {
     const picked = rows.filter({hasText:/同选|你选/});
     assert.equal(await picked.count(), 1);
     assert(await page.locator("#pzCardTitle").isHidden());
-    assert.equal(await bar.locator(".pz-score-head b").innerText(), await page.evaluate(()=>pzData.model_tag+" 推荐度"));
+    assert.equal(await bar.locator(".pz-score-head b").innerText(), "Satori 3.0 推荐度");
     assert(await card.evaluate(el => [el, el.closest(".side-card"), el.querySelector(".pz-diff-bar")]
       .every(node => getComputedStyle(node).borderLeftWidth === "0px" && getComputedStyle(node).paddingLeft === "0px")));
     assert(await rows.evaluateAll(items => items.every(row => row.scrollWidth <= row.clientWidth+1)));

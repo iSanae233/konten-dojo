@@ -262,7 +262,7 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   let state = "error";
   ui.fetch = async (url, options) => {
     if (url === "/api/health") return {ok:true, json:async () => ({
-      version:"5.3.3", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
+      version:"5.4", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
     })};
     assert.equal(url, "/api/check_update");
     assert.equal(options.method, "POST");
@@ -277,12 +277,12 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   nodes.brandVer.onclick();
   assert.equal(nodes.updatePanel.hidden, false);
   assert.equal(nodes.updatePanel.style.left, "332px");
-  assert.equal(nodes.updateVersion.textContent, "v5.3.3 · Satori 3.0");
+  assert.equal(nodes.updateVersion.textContent, "v5.4 · Satori 3.0");
   await nodes.checkUpdate.onclick();
   assert.equal(nodes.brandVer.dataset.state, "error");
-  assert.equal(nodes.brandVer.textContent, "v5.3.3");
+  assert.equal(nodes.brandVer.textContent, "v5.4");
   await nodes.copyDiagnostics.onclick();
-  assert.equal(copied, "v5.3.3 · Satori 3.0\nerror\n检查结果\nGit timeout");
+  assert.equal(copied, "v5.4 · Satori 3.0\nerror\n检查结果\nGit timeout");
   assert.equal(toast, "诊断信息已复制");
   state = "up_to_date";
   await nodes.checkUpdate.onclick();
@@ -418,25 +418,25 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 5.3.3 and userscript 5.1 share the Satori model", () => {
+test("dojo 5.4 and userscript 5.2 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v5.3.3 · Satori 3.0"));
-  assert.match(page, /id="brandVer"[^>]*>v5\.3\.3<\/span>/);
+  assert.ok(page.includes("魂天道场 v5.4 · Satori 3.0"));
+  assert.match(page, /id="brandVer"[^>]*>v5\.4<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
-    assert.match(plugin, /@description.*魂天道场 5\.3\.3，/);
-    assert.match(plugin, /@version\s+5\.1\s*$/m);
-    assert.ok(plugin.includes("const VERSION = '5.1'"));
+    assert.match(plugin, /@description.*魂天道场 5\.4，/);
+    assert.match(plugin, /@version\s+5\.2\s*$/m);
+    assert.ok(plugin.includes("const VERSION = '5.2'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=5.3.3"));
+  assert.ok(assets.includes("js/table.js?v=5.4"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=5.3.3", file);
+    assert.equal(query, "v=5.4", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -905,6 +905,71 @@ test("filters stay usable, abort in-flight puzzles and ignore stale completions"
   ui.syncPuzzleRoom("gold","all");
   ui.restorePuzzleFromHistory(0);
   assert.equal(run("pzStage"),"defense");
+});
+
+test("puzzle replay imports, generation and filters commit only the newest request", async () => {
+  for (const [first, second] of [["generation","import"], ["import","import"], ["import","filter"]]) {
+    const {ui,run,node} = playScene();
+    ui.AbortController = AbortController;
+    ui.bindPuzzleHandFocus = {};
+    run("activeTab='puzzle'; clearOpponentCues=setPuzzlePrefetch=()=>{}");
+    const calls = [];
+    ui.fetch = (url, opts) => {
+      const pending = Promise.withResolvers();
+      calls.push({...pending,signal:opts.signal});
+      return pending.promise;
+    };
+    const request = (kind, seed) => kind === "import"
+      ? ui.applyImportedJson({model:MODEL,replay:{seed,steps:[]}}, "puzzle") : ui.loadPuzzle(true);
+    const old = request(first, 1), latest = request(second, 2);
+    assert.equal(calls[0].signal.aborted, true);
+    // Even a server that completes after abort must not win the race.
+    calls[0].resolve(ok({model_tag:MODEL,board:{},puzzle_id:"old"}));
+    await old;
+    assert.equal(run("pzLoading && !pzData"), true);
+    assert.equal(node("genPuzzleBtn").disabled, true);
+    calls[1].resolve(ok({model_tag:MODEL,board:{},puzzle_id:"new"}));
+    await latest;
+    assert.equal(run("pzData.puzzle_id"), "new");
+    assert.equal(run("pzHistory.length"), 1);
+    assert.equal(node("genPuzzleBtn").disabled, false);
+  }
+});
+
+test("a slow local puzzle file cannot replace a later drop", async () => {
+  const {ui,run} = session();
+  const pending = Promise.withResolvers();
+  const file = turn => JSON.stringify({...example,round:{...example.round,turn}});
+  const first = ui.importJsonFile({text:()=>pending.promise});
+  await ui.importJsonFile({text:async()=>file(2)});
+  pending.resolve(file(1));
+  await first;
+  assert.equal(run("pzData.turn"), 2);
+  assert.equal(run("pzHistory.length"), 1);
+});
+
+test("a saved puzzle unlocks immediately and cancelled import failures stay silent", async () => {
+  const {ui,run,node} = playScene();
+  ui.AbortController = AbortController;
+  run("activeTab='puzzle'; clearOpponentCues=setPuzzlePrefetch=renderPuzzleStats=syncPuzzleRoom=()=>{}");
+  const pending = Promise.withResolvers();
+  ui.fetch = () => pending.promise;
+  const replay = {model:MODEL,replay:{seed:2,steps:[]}};
+  const old = ui.applyImportedJson(replay);
+  await ui.applyImportedJson(copy(example));
+  assert.equal(run("!pzLoading && pzData._imported"), true);
+  pending.reject(new Error("stale"));
+  await old;
+  const saved = run("pzData");
+  ui.fetch = async () => ({ok:false,text:async()=>"bad replay"});
+  await assert.rejects(ui.applyImportedJson(replay), /bad replay/);
+  assert.equal(run("pzData"), saved);
+  assert.equal(node("genPuzzleBtn").disabled, false);
+  ui.fetch = async () => ok({model_tag:MODEL,board:{},puzzle_id:"retry"});
+  await ui.applyImportedJson(replay);
+  assert.equal(run("pzData.puzzle_id"), "retry");
+  assert.equal(run("pzHistory.length"), 2);
+  assert.equal(node("prevPzBtn").disabled, false);
 });
 
 test("live single moves preserve full-pool weights and folded lessons skip hidden work", () => {
@@ -1533,6 +1598,45 @@ test("mistake sets share the ledger and filters but never duplicate game average
   assert.doesNotMatch(list.innerHTML,/NaN|undefined|重评|补算|均顺/);
   ui.setPaipuCondition("source","tenhou");
   assert.equal(ids(),"b");
+});
+
+test("only the last requested saved entry may change the board, even if its response arrives first", async () => {
+  for (const kind of ["dojo","mistakes","majsoul"]) {
+    const {ui,run} = playScene();
+    run("activeTab='puzzle'; switchTab=()=>{}");
+    const applied = [];
+    ui.applyImportedJson = data => applied.push(data.id);
+    ui.startMajsoulMistakeJob = job => applied.push(job.job_id);
+    const first = Promise.withResolvers();
+    const reply = id => ok({payload:{id},job_id:id,items:[{}]});
+    let requests = 0;
+    ui.fetch = () => ++requests === 1 ? first.promise : Promise.resolve(reply("new"));
+    const open = id => kind === "dojo" ? ui.openSavedDojoEntry(id,"puzzle")
+      : kind === "mistakes" ? ui.openSavedMistakeSet(id) : ui.openSavedMajsoulEntry(id,"puzzle");
+    const slow = open("old");
+    await open("new");
+    first.resolve(reply("old"));
+    await slow;
+    assert.deepEqual(applied, ["new"], kind);
+  }
+});
+
+test("a pending archive read yields to a dropped file, a filter change or a new game", async () => {
+  for (const action of ["file","filter","game"]) {
+    const {ui,run} = playScene();
+    run("activeTab='puzzle'; switchTab=()=>{}");
+    const applied = [];
+    ui.applyImportedJson = data => applied.push(data.id);
+    const pending = Promise.withResolvers();
+    ui.fetch = () => pending.promise;
+    const old = ui.openSavedDojoEntry("old",action === "game" ? "play" : "puzzle");
+    if (action === "file") await ui.importJsonFile({text:async()=>'{"id":"file"}'});
+    else if (action === "filter") ui.cancelPuzzleRequest();
+    else run("gState={session_id:'replacement'}");
+    pending.resolve(ok({payload:{id:"old"}}));
+    await old;
+    assert.deepEqual(applied, action === "file" ? ["file"] : [], action);
+  }
 });
 
 test("saved mistake detail opens the requested queue position or play turn", async () => {

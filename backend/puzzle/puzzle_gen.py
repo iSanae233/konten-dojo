@@ -66,12 +66,13 @@ class _Generation:
     request_epoch: Optional[int] = None
     first: bool = False
     claimed: Optional[dict] = None
+    record: Optional[dict] = None
     exhausted: bool = False
 
 
 @dataclass
 class Job:
-    run: PublicRun
+    run: Optional[PublicRun]
     first: dict
     other: dict
     stop: threading.Event = field(default_factory=threading.Event)
@@ -170,30 +171,36 @@ class PuzzleBank:
         return [{**{k: copy_payload(o.get(k)) for k in keys}, **{k: o[k] for k in counts if k in o}}
                 for o in options]
 
+    def _compact_meta(self, job_meta):
+        # Never retain the native environment or the published option trees.
+        return dict(kyoku_events=copy_payload(job_meta["kyoku_events"]),
+                    pov_seat=job_meta["pov_seat"],
+                    all_legal=self._public_actions(job_meta["all_legal"]),
+                    ranked_keys=tuple(option_key(row) for row in job_meta.get("ranked") or ()))
+
     def _store_job_meta(self, puzzle_id: str, job_meta: dict):
-        # Retain only the detached fields used by public_inputs, never the
-        # published option trees or their mutable native actions.
-        record = dict(kyoku_events=copy_payload(job_meta["kyoku_events"]),
-                      pov_seat=job_meta["pov_seat"],
-                      all_legal=self._public_actions(job_meta["all_legal"]),
-                      ranked_keys=tuple(option_key(row) for row in job_meta.get("ranked") or ()))
+        self._publish_meta(puzzle_id, self._compact_meta(job_meta))
+
+    def _publish_meta(self, puzzle_id, record):
         with self.lock:
+            self._job_metas.pop(puzzle_id, None)
             self._job_metas[puzzle_id] = record
             if len(self._job_metas) > self.ANALYSIS_CACHE_LIMIT:
                 del self._job_metas[next(iter(self._job_metas))]
 
     def public_inputs(self, puzzle_id):
+        # Published records are immutable. A reader can finish even after eviction.
         with self.lock:
             meta = self._job_metas.get(puzzle_id)
-            if not meta:
-                raise ValueError("这道题的模拟数据已过期，请重新打开题目")
-            seat = meta["pov_seat"]
-            actions = self._public_actions(meta["all_legal"])
-            # Displayed contrasts can differ from policy ranks. Keep every free
-            # action addressable by its native ID after the displayed pair.
-            order = {key: i for i, key in enumerate(meta.get("ranked_keys", ()))}
-            actions.sort(key=lambda row: order.get(option_key(row), len(order)))
-            return copy_payload(public_history(meta["kyoku_events"], seat)), seat, actions
+        if not meta:
+            raise ValueError("这道题的模拟数据已过期，请重新打开题目")
+        seat = meta["pov_seat"]
+        actions = self._public_actions(meta["all_legal"])
+        # Displayed contrasts can differ from policy ranks. Keep every free
+        # action addressable by its native ID after the displayed pair.
+        order = {key: i for i, key in enumerate(meta.get("ranked_keys", ()))}
+        actions.sort(key=lambda row: order.get(option_key(row), len(order)))
+        return copy_payload(public_history(meta["kyoku_events"], seat)), seat, actions
 
     def start_analysis(self, events, seat, options, n, other_idx=None, other_id=None):
         if n != 500 or len(options) < 2:
@@ -290,9 +297,11 @@ class PuzzleBank:
                     if self._first_target == key:
                         self._first_target = None
                     if task.promoted.is_set():
+                        if task.record is not None:
+                            self._publish_meta(puzzle["puzzle_id"], task.record)
                         task.claimed = puzzle
                     else:
-                        self._enqueue(key, puzzle)
+                        self._enqueue(key, puzzle, task.record)
                     self._retry.pop(key, None)
             finally:
                 self._prefetch_active = False
@@ -366,10 +375,11 @@ class PuzzleBank:
                 self.start_worker()
             self._worker_cv.notify_all()
 
-    def _enqueue(self, key, puzzle):
-        # Keep the compact public record alive even after display history rotates.
-        with self.lock:
-            meta = self._job_metas.get(puzzle["puzzle_id"])
+    def _enqueue(self, key, puzzle, meta=None):
+        # Unseen inventory must not evict analysis inputs for displayed puzzles.
+        if meta is None:
+            with self.lock:
+                meta = self._job_metas.get(puzzle["puzzle_id"])
         queue = self._ready.setdefault(key, deque(maxlen=self.READY_PER_KEY))
         queue.append((puzzle, meta))
         self._ready.move_to_end(key)
@@ -386,12 +396,7 @@ class PuzzleBank:
         else:
             del self._ready[key]
         if meta is not None:
-            with self.lock:
-                pid = puzzle["puzzle_id"]
-                self._job_metas.pop(pid, None)
-                self._job_metas[pid] = meta
-                if len(self._job_metas) > self.ANALYSIS_CACHE_LIMIT:
-                    del self._job_metas[next(iter(self._job_metas))]
+            self._publish_meta(puzzle["puzzle_id"], meta)
         return puzzle
 
     def _worker_loop(self):
@@ -422,20 +427,19 @@ class PuzzleBank:
             if job:
                 try:
                     result = job.run.compute(job.first, job.other, job.stop.is_set)
-                    with self._worker_cv:
-                        job.result = result
-                        job.status = "ready"
-                        self._worker_cv.notify_all()
-                except InterruptedError:
-                    continue
+                    status = "ready"
                 except Exception as exc:
-                    with self._worker_cv:
-                        job.result = {"detail": str(exc)}
-                        job.status = "error"
-                        self._worker_cv.notify_all()
-                finally:
-                    with self._worker_cv:
-                        self._prefetch_after = time.monotonic() + .15
+                    # Explicit cancellation already removed the job. Any other
+                    # interruption must leave the queue or it starves later jobs.
+                    result = {"detail": str(exc) or type(exc).__name__}
+                    status = "error"
+                with self._worker_cv:
+                    if not job.stop.is_set():
+                        job.result, job.status = result, status
+                    # A failed run can still own partial statistics for 500 worlds.
+                    job.run = None
+                    self._prefetch_after = time.monotonic() + .15
+                    self._worker_cv.notify_all()
                 continue
 
             def cancelled():
@@ -454,10 +458,10 @@ class PuzzleBank:
                 with self._worker_cv:
                     if not built and not cancelled():
                         raise RuntimeError("预取未生成题目")
-            except InterruptedError:
-                continue
             except Exception as exc:
                 with self._worker_cv:
+                    if isinstance(exc, InterruptedError) and cancelled():
+                        continue
                     if self._first_target == key:
                         self._first_target = None
                     failures = min(6, self._retry.get(key, (0, 0))[0] + 1)
@@ -1091,7 +1095,6 @@ class PuzzleBank:
             "ranked": ranked,
             "all_legal": all_legal,
         }
-        self._store_job_meta(puzzle_id, job_meta)
         return pz_obj, job_meta
 
     def _store_snapshots(self, snapshots):
@@ -1333,6 +1336,10 @@ class PuzzleBank:
         pz_obj["level"] = level
         pz_obj["lesson_topic"] = display_stage
         pz_obj["practice_goal"] = practice_goal(display_stage, pz_obj["board"], pz_obj["ranked"])
+        if generation is not None:
+            generation.record = self._compact_meta(job_meta)
+        else:
+            self._store_job_meta(pz_obj["puzzle_id"], job_meta)
         return pz_obj, job_meta
 
     def build_puzzle_from_replay(
@@ -1380,7 +1387,7 @@ class PuzzleBank:
             "init_state": init_state,
             "steps": list(steps), "actual_id": must_include_id,
         }
-        pz_obj, _ = self._finalize_puzzle_obj(
+        pz_obj, job_meta = self._finalize_puzzle_obj(
             stage=stage,
             state=states[pov],
             turn=turn,
@@ -1400,6 +1407,7 @@ class PuzzleBank:
             must_include_label=must_include_label,
             must_include_id=must_include_id,
         )
+        self._store_job_meta(pz_obj["puzzle_id"], job_meta)
         return pz_obj
 
     def get_puzzle(self, stage: str = "all", num_choices: int = 4, level: str = "gold") -> dict:

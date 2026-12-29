@@ -55,7 +55,7 @@ async function run(browser) {
   assert.deepEqual(await stats(), [[],"D","ok"]);
   assert.equal(await page.locator(".pz-score-row.ok").count(), 2);
   assert.equal(await page.locator(".pz-score-row.mine .pz-score-grade").innerText(), "妙手");
-  assert.equal(await page.locator("#pzAnswerPanel .pz-score-head b").innerText(), "satori-3.0 推荐度");
+  assert.equal(await page.locator("#pzAnswerPanel .pz-score-head b").innerText(), "Satori 3.0 推荐度");
   assert.match(await page.locator(".pz-diff-bar-txt").innerText(), /七八九万[^]*雀头/);
   assert.deepEqual(await inView(), []);
   const diagram = page.locator(".pz-diagram-groups").last();

@@ -277,7 +277,7 @@ def _placement(board, a, b, *, favor_best=False):
     return False
 
 
-def qualifies(topic, board, a, b):
+def qualifies(topic, board, a, b, *, threats=None):
     """a is the native best. Never substitute zero for unavailable risk or pt."""
     topic = TOPIC_ALIASES.get(topic, topic)
     pt = b.get("relative_pt")
@@ -310,8 +310,11 @@ def qualifies(topic, board, a, b):
     if not kinds <= CUTS or any(r.get("p_deal_in_now") is None for r in (a, b)):
         return False
     risk = b["p_deal_in_now"] - a["p_deal_in_now"]
+    # All pairs in one menu share the same decision-time rivers.
+    if topic in ("push_fold", "defense") and threats is None:
+        threats = threat_safety(board)
     if topic == "push_fold":
-        if not threat_safety(board):
+        if not threats:
             return False
         ledger = b.get("ledger_vs_best") or {}
         atk = ledger.get("attack_eff", 0) + ledger.get("attack_val", 0)
@@ -320,7 +323,6 @@ def qualifies(topic, board, a, b):
                 or (value * risk < 0 and abs(value) >= 1200 and abs(risk) >= .025 - eps)
                 or (atk * defense < 0 and min(abs(atk), abs(defense)) >= 180))
     if topic == "defense" and kinds == {"dahai"}:
-        threats = threat_safety(board)
         if not threats:
             return False
         safe = set.intersection(*threats) & set(map(mjai_to_deaka, board["human_hand"]))
@@ -388,7 +390,8 @@ def select_lesson(stage, level, board, rows, num_choices, *, rules=None, relaxed
 
     if allowed_topics is not None and topic not in allowed_topics:
         return None
-    if _runaway(_policy(rows), topic, level):
+    policy = _policy(rows)
+    if _runaway(policy, topic, level):
         return None
     best = ranked[0]
     best_score, result = float("-inf"), None
@@ -403,7 +406,7 @@ def select_lesson(stage, level, board, rows, num_choices, *, rules=None, relaxed
         return None
     silver_safe = (topic == "defense" and level == "silver"
                    and mjai_to_deaka(best["mjai"]["pai"]) in set.intersection(*threats))
-    if topic == "defense" and level == "silver" and not silver_safe and _runaway(_policy(rows), None, level):
+    if topic == "defense" and level == "silver" and not silver_safe and _runaway(policy, None, level):
         return None
     count = num_choices or 4
     if topic == "call" and not num_choices:
@@ -438,7 +441,7 @@ def select_lesson(stage, level, board, rows, num_choices, *, rules=None, relaxed
             continue
         if topic == "push_fold" and not push_fold_alternative(board, pair, threats, rules):
             continue
-        if not qualifies(topic, board, first, second):
+        if not qualifies(topic, board, first, second, threats=threats):
             continue
         # Keep the true runner-up for four choices, even if the contrast is #4 or lower.
         selected = legal[:count]

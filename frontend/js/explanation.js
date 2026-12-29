@@ -424,9 +424,11 @@ function puzzleActionName(o) {
 function scoreHeading(target, defensive) {
   const live = target.live === true;
   const folded = live && liveFolded;
+  const closeCall = live && !folded && target.agreed === false && target.grade === "ok" && target.ranked?.length > 1;
   return `<div class="pz-score-head" title="百分比表示相对推荐度，并非和牌率。条长以首选为基准。">
     <b>${evidenceText(formatModelName(target.model_tag))} 推荐度</b>
     ${defensive && !folded ? '<span class="pz-topic">防守合理</span>' : live ? "" : "<span>点击对比</span>"}
+    ${closeCall ? '<span class="pz-topic">两手都好</span>' : ""}
     ${live ? `<button type="button" class="live-fold" onclick="toggleLiveCoach()"
       aria-expanded="${!folded}" aria-label="${folded ? "展开" : "收起"}推荐选项">${folded ? "▸" : "▾"}</button>` : ""}
   </div>`;
@@ -442,7 +444,7 @@ function puzzleScores(target, choices, pick, other, dt, diff) {
   const isDiscard = o => hasTile(o) && ["dahai", "reach"].includes(o.mjai_type);
   const rows = choices.map((o, i) => {
     const mine = actionKey(o) === actionKey(pick);
-    const tag = i === 0 ? (mine ? (target.live && !target.agreed ? "两手都好" : "同选") : "首选") : mine ? "你选"
+    const tag = i === 0 ? (mine ? "同选" : "首选") : mine ? "你选"
       : actionKey(other) === actionKey(o) ? "对照" : "";
     const letter = target.mode === "free" ? "" : target.options.find(t => actionKey(t) === actionKey(o))?.letter;
     const tile = hasTile(o)
