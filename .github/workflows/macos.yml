@@ -35,7 +35,7 @@ jobs:
           cp .venv/mikiri/*/{libmikiri_c.dylib,mikiri.json,SHA256SUMS} models/satori-3.0/MIKIRI-LICENSE.txt native/
           cd native
           shasum -a 256 -c SHA256SUMS
-          lipo -verify_arch arm64 libmikiri_c.dylib
+          lipo libmikiri_c.dylib -verify_arch arm64
           otool -L libmikiri_c.dylib | grep Accelerate.framework
       - name: Test the official Satori bundle on CPU
         env:
