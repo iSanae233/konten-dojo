@@ -76,8 +76,9 @@ def _discard(view, moment):
     exp = explain_discard(view, first["pai"], second["pai"], details=False,
                           ai_reach=first["mjai_type"] == "reach", user_reach=second["mjai_type"] == "reach",
                           evidence=evidence)["explanation"]
-    priority = {"南四顺位": 5, "押退判断": 5, "立直抉择": 5, "听口取舍": 5,
-                "做役路线": 4, "手牌路线": 3}.get(exp["topic"], 2)
+    topic = exp["topic"]
+    priority = {"押退判断": 5, "立直抉择": 5, "听口取舍": 5, "做役路线": 4, "手牌路线": 3}.get(
+        topic, 5 if topic.endswith("顺位") else 2)
     tip = exp["tip"]
     pick, other = evidence if moment.agreed else evidence[::-1]
     return priority, dict(tile=a, text=tip["lead"] + tip["follow"], topic=exp["topic"],
@@ -113,7 +114,7 @@ def _call(view, moment):
                    **pick, **sides)
 
 
-def round_lesson(events, seat, moments):
+def round_lesson(events, seat, moments, game_mode="4p-red-half"):
     """Use only pre-decision public information, including for successful plays."""
     best, rank = None, ()
     for m in sorted(moments, key=_rank, reverse=True):
@@ -127,12 +128,13 @@ def round_lesson(events, seat, moments):
             note.update(_sides(m, m.pick, m.other))
             note.update(tile=m.pick.get("pai"), teaching_axes=m.pick.get("teaching_axes"),
                         action_id=m.pick["action_id"])
-            priority = 5 if note.get("topic") in ("押退判断", "立直抉择", "和牌取舍", "南四顺位") else 3
+            topic = note.get("topic") or ""
+            priority = 5 if topic.endswith("顺位") or topic in ("押退判断", "立直抉择", "和牌取舍") else 3
             if (*score, priority) > rank:
                 best, rank = note, (*score, priority)
             continue
         history = public_history(events[:m.end], seat)
-        view = rotate_kyoku_state(reconstruct_kyoku_state(history), seat)
+        view = rotate_kyoku_state(reconstruct_kyoku_state(history), seat, game_mode)
         if view["riichi_declared"][0]:
             continue
         result = _discard(view, m) if m.pick["mjai_type"] in ("dahai", "reach") else _call(view, m)

@@ -36,7 +36,7 @@ def snapshot(gap, *, turn=6, stage="efficiency"):
 
 class LessonSelection(unittest.TestCase):
     def setUp(self):
-        def evaluate_history(events, seat):
+        def evaluate_history(events, seat, *, east_only=False):
             picked, = (item for item in self.samples if item not in self.bank.pool["efficiency"])
             self.assertEqual((events, seat), (picked["kyoku_events"], picked["pov_seat"]))
             return {"candidates": deepcopy(picked["valid_cands"])}
@@ -321,7 +321,7 @@ class LessonSelection(unittest.TestCase):
     def test_scoring_preemption_restores_pending_and_completed_rows(self):
         items = [self.scored(.07, seed) for seed in (1, 2)]
         self.bank.pool["efficiency"] = items.copy()
-        def score(*args):
+        def score(*args, east_only):
             self.bank._pause_bg += 1
             return {"candidates": items[1]["valid_cands"]}
         self.bank.model.evaluate_history = Mock(side_effect=score)
@@ -566,7 +566,7 @@ class LessonSelection(unittest.TestCase):
         sample = self.scored(.07, 1)
         bank.model.is_cuda = True
 
-        def score(inputs):
+        def score(inputs, *, east_only):
             self.assertFalse(bank.lock.locked())
             self.assertEqual(len(inputs), 4)
             return [{"candidates": sample["valid_cands"]}] * 4

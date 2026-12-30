@@ -570,7 +570,7 @@ def analyze_puzzle_options(
     branches = len(ranked_options)
     if not branches or len(stats) != branches:
         raise ValueError("需要不同的候选动作")
-    with actor_lane(model, cancel_check, scheduler) as lane:
+    with actor_lane(model, cancel_check, scheduler, east_only=board.get("game_mode") == "4p-red-east") as lane:
         size = lane.size // (4 * branches)
         if not size:
             raise ValueError("Too many simultaneous options")

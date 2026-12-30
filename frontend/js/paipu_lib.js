@@ -78,7 +78,7 @@ function matchesPaipuFormat(e, format) {
   if (!format) return true;
   if (!hasPaipuLedger(e)) return false;
   const half = format === "hanchan";
-  return e.is_hanchan === half || String(e.room || "").includes(half ? "半庄" : "东风");
+  return typeof e.is_hanchan === "boolean" ? e.is_hanchan === half : String(e.room || "").includes(half ? "半庄" : "东风");
 }
 
 function puzzleSourceSelected() {
@@ -790,7 +790,7 @@ function paipuMetrics(s, entry = null) {
   if (!entry && record) parts.push(record);
   const pending = entry && pendingReviews.has(entry.id);
   if (entry?.room) parts.push(evidenceText(entry.room));
-  const recalc = entry?.category === "majsoul" && s.match_rate == null && s.decisions !== 0
+  const recalc = entry?.category === "majsoul" && (matchesPaipuFormat(entry, "east") || (s.match_rate == null && s.decisions !== 0))
     ? `<button class="pl-mini-btn" onclick="reviewSavedPaipu('${entry.id}')" ${pending ? "disabled" : ""}>${pending ? "补算中…" : "补算"}</button>` : "";
   return `<div class="pl-metrics ${entry ? "pl-row-sub" : ""}" title="${evidenceText(tip)}">
     ${parts.map(part => `<span>${part}</span>`).join("")}${recalc}${entry ? paipuChips(entry) : ""}

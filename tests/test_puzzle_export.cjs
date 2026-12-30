@@ -262,7 +262,7 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   let state = "error";
   ui.fetch = async (url, options) => {
     if (url === "/api/health") return {ok:true, json:async () => ({
-      version:"5.4", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
+      version:"5.4.1", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
     })};
     assert.equal(url, "/api/check_update");
     assert.equal(options.method, "POST");
@@ -277,12 +277,12 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   nodes.brandVer.onclick();
   assert.equal(nodes.updatePanel.hidden, false);
   assert.equal(nodes.updatePanel.style.left, "332px");
-  assert.equal(nodes.updateVersion.textContent, "v5.4 · Satori 3.0");
+  assert.equal(nodes.updateVersion.textContent, "v5.4.1 · Satori 3.0");
   await nodes.checkUpdate.onclick();
   assert.equal(nodes.brandVer.dataset.state, "error");
-  assert.equal(nodes.brandVer.textContent, "v5.4");
+  assert.equal(nodes.brandVer.textContent, "v5.4.1");
   await nodes.copyDiagnostics.onclick();
-  assert.equal(copied, "v5.4 · Satori 3.0\nerror\n检查结果\nGit timeout");
+  assert.equal(copied, "v5.4.1 · Satori 3.0\nerror\n检查结果\nGit timeout");
   assert.equal(toast, "诊断信息已复制");
   state = "up_to_date";
   await nodes.checkUpdate.onclick();
@@ -418,25 +418,25 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 5.4 and userscript 5.2 share the Satori model", () => {
+test("dojo 5.4.1 and userscript 5.2 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v5.4 · Satori 3.0"));
-  assert.match(page, /id="brandVer"[^>]*>v5\.4<\/span>/);
+  assert.ok(page.includes("魂天道场 v5.4.1 · Satori 3.0"));
+  assert.match(page, /id="brandVer"[^>]*>v5\.4\.1<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
-    assert.match(plugin, /@description.*魂天道场 5\.4，/);
+    assert.match(plugin, /@description.*魂天道场 5\.4\.1，/);
     assert.match(plugin, /@version\s+5\.2\s*$/m);
     assert.ok(plugin.includes("const VERSION = '5.2'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=5.4"));
+  assert.ok(assets.includes("js/table.js?v=5.4.1"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=5.4", file);
+    assert.equal(query, "v=5.4.1", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -1155,7 +1155,7 @@ test("import rejects mismatched simulation models and action slots",async () => 
 
 test("replay-only imports send game actions without saved grades or choices",async () => {
   const {ui,run} = session();
-  const replay = {seed:73, steps:[{"0":13}], pov_seat:0};
+  const replay = {seed:73, steps:[{"0":13}], pov_seat:0, game_mode:"4p-red-east"};
   const response = {model_tag:MODEL,board:{round_label:"东2局"},turn:3};
   let called = 0;
   ui.fetch = async (path,opts) => {
@@ -1167,6 +1167,8 @@ test("replay-only imports send game actions without saved grades or choices",asy
   const input = {...example,model:"satori-2.0", replay:{...replay,q:12,grade:"ok"},user_choice:{letter:"A"}};
   await ui.applyImportedJson(input);
   assert.equal(called,1);
+  await ui.applyImportedJson({...input, game_mode:"东风场", replay:{...replay, game_mode:undefined}});
+  assert.equal(called,2);
   assert.equal(run("pzData"),response);
   await assert.rejects(ui.applyImportedJson({...input,model:"other",replay:null}),/无法重新评估/);
   await assert.rejects(ui.applyImportedJson({...input,model:MODEL,schema:"old",replay:null}),/无法重新评估/);
@@ -1202,10 +1204,11 @@ test("an invalid or repeated action cannot steal another option's stored score",
 test("play exports use the current model and separate hints",async () => {
   const {ui,run} = session();
   await ui.applyImportedJson(example);
-  run("activeTab='play';gState={...pzData.board, model_tag:SATORI_MODEL_TAG, hint:{available:true, model_tag:SATORI_MODEL_TAG,top:[{idx:7}]}}");
+  run("activeTab='play';gState={...pzData.board, game_mode: '4p-red-east', model_tag:SATORI_MODEL_TAG, hint:{available:true, model_tag:SATORI_MODEL_TAG,top:[{idx:7}]}}");
   const payload = ui.buildCurrentExportPayload().payload;
   assert.equal(payload.model,MODEL);
   assert.equal(payload.schema,"konten-dojo-v3");
+  assert.equal(payload.game_mode,"4p-red-east");
   assert.deepEqual(copy(payload.satori_hint),[{idx:7}]);
   assert.equal(payload.satori_options,undefined);
   run("gState.hint.model_tag='other'");
@@ -1533,6 +1536,7 @@ test("Paipu format only matches full reviews and puzzle clears incompatible filt
   assert.match(menu(),/状态[^]*disabled>重置<\/button><\/div>$/);
   ui.rows[0].is_hanchan = true;
   ui.rows[1].is_hanchan = false;
+  ui.rows[1].room = "旧记录·半庄";
   ui.rows[2].room = "半庄";
   ui.rows[3].room = "雀豪·半庄";
   ui.rows.push({id:"f",category:"majsoul",room:"道场·东风"},{id:"g",category:"play",is_hanchan:false});

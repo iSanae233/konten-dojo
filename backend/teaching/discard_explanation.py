@@ -15,7 +15,7 @@ from backend.teaching.explanation_composer import compose
 # statistics are inputs to the deterministic explanation.
 _VISIBLE = (
     "human_hand", "discards", "melds", "dora_markers", "riichi_declared",
-    "round_label", "seat_winds", "oya", "scores", "kyotaku", "honba", "live_left", "reach_offsets",
+    "game_mode", "round_label", "seat_winds", "oya", "scores", "kyotaku", "honba", "live_left", "reach_offsets",
 )
 
 

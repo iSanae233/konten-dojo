@@ -397,7 +397,7 @@ class ArchiveSourceTests(unittest.TestCase):
         detail = path.stat()
         snapshot = store.save_dojo_snapshot(dict(model=MODEL_TAG), "play")
         # A fresh evaluator can have a different default POV and seat order.
-        new = review(90, pov=0)
+        new = dict(review(90, pov=0), is_hanchan=False)
         new["seats"][2].update(name="different", rank=4, score=0, rounds=[], bad_moves=0)
         new["seats"][2].update(overall_luck=50, luck_version=2, luck_summary=["里宝×2", "一发"])
         stats = dict(match_rate=75, decisions=4, best_count=3, wins=0, deal_ins=1,
@@ -405,6 +405,7 @@ class ArchiveSourceTests(unittest.TestCase):
         new["seats"][2].update(stats)
         new["seats"].reverse()
         result = store.refresh_review(old["id"], RAW, new)
+        self.assertIs(result["is_hanchan"], False)
         self.assertEqual(store.list_entries(), [snapshot, result])
         self.assertEqual((result["model_tag"], result["overall_play"], result["bad_count"]),
                          (MODEL_TAG, 92, 0))
@@ -414,7 +415,7 @@ class ArchiveSourceTests(unittest.TestCase):
         for key, value in stats.items():
             self.assertEqual(result[key], value)
             self.assertEqual(seat[key], value)
-        for key in old.keys() - stats.keys() - {"overall_play", "bad_count", "model_tag", "seats"}:
+        for key in old.keys() - stats.keys() - {"overall_play", "bad_count", "model_tag", "seats", "is_hanchan"}:
             self.assertEqual(result[key], old[key])
         for before, after in zip(old["seats"], result["seats"]):
             self.assertEqual(after["overall_play"], 90 + before["seat"])

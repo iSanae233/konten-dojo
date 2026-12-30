@@ -7,7 +7,7 @@ import riichienv
 
 
 _GAME_FIELDS = (
-    "_step_id", "_synced_step", "mjai_cursor", "kyoku_start_idx", "_bot_reach",
+    "game_mode", "_step_id", "_synced_step", "mjai_cursor", "kyoku_start_idx", "_bot_reach",
     "_human_eval_cache", "_table_danger", "human_stats", "_round_flags", "_round_eval",
     "_human_match_eval", "_match_eval", "pending_round_summary", "_pending_feedback_history",
     "_pending_round_end_idx", "_pending_next_kyoku_idx",
@@ -113,6 +113,8 @@ class DecisionSnapshot:
         return env, obs, current
 
     def restore(self, game):
+        if game.game_mode != self.fields["game_mode"]:
+            raise ValueError("Cannot restore a decision across game modes")
         env, obs = self.env, self.observations
         current = set(self.fields["_synced_step"])
         if env is None or len(env.mjai_log) != self.fields["mjai_cursor"]:

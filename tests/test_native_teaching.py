@@ -245,6 +245,7 @@ class NativeTeachingTests(TestCase):
         log = events + [dict(type="dahai", actor=seat, pai=rows[1]["pai"], tsumogiri=False),
                         dict(type="ryukyoku")]
         session = GameSession.__new__(GameSession)
+        session.game_mode = "4p-red-east"
         session.lock, session.human_seat = Lock(), seat
         session.model = SimpleNamespace(tag=MODEL_TAG)
         session.env = SimpleNamespace(mjai_log=log, done=lambda: False)
@@ -258,6 +259,7 @@ class NativeTeachingTests(TestCase):
         final = summary["final_decision"]
         self.assertEqual(final, summary["ratings"]["lesson"])
         self.assertEqual(final["turn"], 4)
-        history, _, actions = session.live_public_inputs(final["puzzle_id"], 500, None, rows[1]["action_id"])
+        history, _, actions, mode = session.live_public_inputs(final["puzzle_id"], 500, None, rows[1]["action_id"])
+        self.assertEqual(mode, "4p-red-east")
         self.assertEqual(history, public_history(events, seat))
         self.assertEqual([a["action_id"] for a in actions], [r["action_id"] for r in rows])

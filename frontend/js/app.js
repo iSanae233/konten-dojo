@@ -270,6 +270,7 @@ function _buildUnifiedBaseSnapshot(board, meta) {
     source: meta.source,
     exported_at: meta.exported_at,
     model: meta.model,
+    game_mode: board.game_mode,
     round: {
       label: board.round_label,
       honba: board.honba,
@@ -401,7 +402,6 @@ function buildCurrentExportPayload() {
       hidden_hands: gState.hidden_hands,
       replay: gState.replay,
     });
-    payload.game_mode = gState.game_mode === "4p-red-half" ? "南风场 (半庄)" : "东风场";
     payload.satori_hint = gState.hint?.available && gState.hint.model_tag === SATORI_MODEL_TAG ? gState.hint.top : null;
     filename = `${tsFile}_${gState.round_label}_第${turnNum}巡_${gState.scores ? gState.scores[0] + "点" : "全局"}.json`;
   }
@@ -452,6 +452,11 @@ function _parseRiverCompact(arr) {
   });
 }
 
+function importedGameMode(data) {
+  const mode = data.replay?.game_mode ?? data.game_mode;
+  return mode === "东风场" ? "4p-red-east" : mode === "南风场 (半庄)" ? "4p-red-half" : mode;
+}
+
 function _boardFromImportedJson(data) {
   const r = data.round || {};
   const s = data.self || {};
@@ -465,6 +470,7 @@ function _boardFromImportedJson(data) {
   const hasDrawn = !!s.drawn_tile;
   if (hasDrawn) hand.push(s.drawn_tile);
   return {
+    game_mode: importedGameMode(data),
     round_label: r.label || "东1局",
     honba: r.honba || 0,
     kyotaku: r.kyotaku || 0,
@@ -588,7 +594,10 @@ async function applyImportedJson(data, targetTab = null) {
   const replay = data.replay?.seed == null || !hasSteps ? null : Object.fromEntries(
     ["seed", "game_mode", "difficulties", "auto_riichi_tsumogiri", "pov_seat", "init_state", "steps",
       "actual_idx", "actual_id", "actual_label"].filter(k => Object.hasOwn(data.replay, k)).map(k => [k, data.replay[k]]));
-  if (replay) replay.steps ??= [];
+  if (replay) {
+    replay.steps ??= [];
+    replay.game_mode = importedGameMode(data);
+  }
   if (!saved && !replay) throw new Error(`这份存档缺少有效的 ${SATORI_DISPLAY_NAME} 评分和回放数据，无法重新评估。`);
   ++importReadVersion;
   const resolvedTab = targetTab || (

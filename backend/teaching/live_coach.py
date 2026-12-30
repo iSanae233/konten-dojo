@@ -54,7 +54,7 @@ def _explain(view, first, other, pick):
     return None
 
 
-def _win_comparison(observation, legal, chosen, mine, compare):
+def _win_comparison(observation, legal, chosen, mine, compare, game_mode):
     if observation is None or 43 not in (mine["idx"], compare["idx"]):
         return None
     other = compare if mine["idx"] == 43 else mine
@@ -62,11 +62,11 @@ def _win_comparison(observation, legal, chosen, mine, compare):
         return None
     from backend.teaching.win_lesson import lesson
     win = mine if mine["idx"] == 43 else compare
-    return lesson(observation, resolve_legal(win, observation), resolve_legal(other, observation))
+    return lesson(observation, resolve_legal(win, observation), resolve_legal(other, observation), game_mode)
 
 
 def live_feedback(history, seat, turn, legal, chosen, candidates, *, declared=False,
-                  observation=None, actual_id=None):
+                  observation=None, actual_id=None, game_mode="4p-red-half"):
     """history is a pre-action public_history prefix. A riichi choice spans two UI actions."""
     if len(candidates) < 2:
         return None
@@ -94,14 +94,14 @@ def live_feedback(history, seat, turn, legal, chosen, candidates, *, declared=Fa
     if not pick or not alt:
         return None
     first, other = (pick, alt) if agreed else (alt, pick)
-    view = rotate_kyoku_state(reconstruct_kyoku_state(history), seat)
+    view = rotate_kyoku_state(reconstruct_kyoku_state(history), seat, game_mode)
     shapes = {}
     for move, candidate in ((pick, mine), (alt, compare)):
         move["label"] = menu_label(candidate, candidates, move["label"])
         move.update(build_teaching_axes(view, candidate, {}, shapes), native_mjai=candidate["native_mjai"])
     result = None
     if not declared and observation is not None and observation.player_id == seat:
-        result = _win_comparison(observation, legal, chosen, mine, compare)
+        result = _win_comparison(observation, legal, chosen, mine, compare, game_mode)
     theme, points, comparison = "", [], None
     defensive_ok = False
     if cut_key(mine) and cut_key(mine) == cut_key(compare):

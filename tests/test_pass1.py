@@ -20,7 +20,7 @@ class PuzzleInputsTests(unittest.TestCase):
                     ranked=[legal[2], legal[0], legal[1]], board={}, env_snap=None)
 
         def ids():
-            _, seat, actions = bank.public_inputs("p")
+            _, seat, actions, _ = bank.public_inputs("p")
             self.assertEqual(seat, 2)
             return [row["action_id"] for row in actions]
 

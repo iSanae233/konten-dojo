@@ -700,7 +700,7 @@ try {
 } catch {}
 
 function roundChoiceKey(state) {
-  return JSON.stringify([state.replay.seed,state.replay.pov_seat,state.round_label,state.honba]);
+  return JSON.stringify([state.replay.seed,state.game_mode,state.replay.pov_seat,state.round_label,state.honba]);
 }
 function rememberChoice(state, idx) {
   const action = state.legal_actions?.find(a => a.idx === idx);

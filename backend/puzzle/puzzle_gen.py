@@ -6,6 +6,7 @@ import uuid
 from collections import OrderedDict, deque
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
+from itertools import groupby
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from random import Random
@@ -20,6 +21,8 @@ from backend.engine.board_utils import (
     extract_hidden_hands,
     find_last_kyoku_start,
     find_legal_idx,
+    placement_round,
+    placement_topic,
     reconstruct_kyoku_state,
     replay_env_to_steps,
     rotate_kyoku_state,
@@ -174,6 +177,7 @@ class PuzzleBank:
     def _compact_meta(self, job_meta):
         # Never retain the native environment or the published option trees.
         return dict(kyoku_events=copy_payload(job_meta["kyoku_events"]),
+                    game_mode=job_meta.get("game_mode", "4p-red-half"),
                     pov_seat=job_meta["pov_seat"],
                     all_legal=self._public_actions(job_meta["all_legal"]),
                     ranked_keys=tuple(option_key(row) for row in job_meta.get("ranked") or ()))
@@ -200,15 +204,15 @@ class PuzzleBank:
         # action addressable by its native ID after the displayed pair.
         order = {key: i for i, key in enumerate(meta.get("ranked_keys", ()))}
         actions.sort(key=lambda row: order.get(option_key(row), len(order)))
-        return copy_payload(public_history(meta["kyoku_events"], seat)), seat, actions
+        return copy_payload(public_history(meta["kyoku_events"], seat)), seat, actions, meta.get("game_mode", "4p-red-half")
 
-    def start_analysis(self, events, seat, options, n, other_idx=None, other_id=None):
+    def start_analysis(self, events, seat, options, n, other_idx=None, other_id=None, *, game_mode="4p-red-half"):
         if n != 500 or len(options) < 2:
             raise ValueError("500盘推演需要两个不同的候选动作")
         other = self._select(options, other_idx, other_id)
         self.start_worker()
         job_id = uuid.uuid4().hex
-        job = Job(PublicRun(events, seat, n, self.model), options[0], other)
+        job = Job(PublicRun(events, seat, n, self.model, game_mode=game_mode), options[0], other)
         with self._worker_cv:
             if len(self._jobs) >= self.ANALYSIS_CACHE_LIMIT:
                 old = next((k for k, v in self._jobs.items()
@@ -501,7 +505,7 @@ class PuzzleBank:
         ):
             pressure = "defense"
 
-        is_placement = int(env.round_wind) == 1 and int(env.kyoku_idx) in (2, 3)
+        is_placement = placement_round(board.get("game_mode"), env.round_wind, env.kyoku_idx, include_third=True)
         is_eff = mtypes == {"dahai"} and not threats and not declared[0]
 
         tags: List[str] = ["all"]
@@ -641,7 +645,7 @@ class PuzzleBank:
         cuts = {key for key in map(move_key, item["valid_cands"]) if key[0] in CUTS}
         if topic not in ("riichi", "call") and len(cuts) < (num_choices or 4):
             return
-        if topic == "placement" and not item["board"].get("round_label", "").startswith(("南3", "南三", "南4", "南四")):
+        if topic == "placement" and not placement_topic(item["board"], include_third=True):
             return
         yield topic
 
@@ -706,7 +710,7 @@ class PuzzleBank:
         def cancel_wait():
             return waiting and cancel_check()
 
-        with actor_lane(self.model, cancel_wait if cancel_check else None) as lane:
+        with actor_lane(self.model, cancel_wait if cancel_check else None, east_only=game_mode == "4p-red-east") as lane:
             waiting = False
             rounds = rounds[:lane.size // 4]
             difficulty = ["konten_max"] * 4
@@ -787,7 +791,7 @@ class PuzzleBank:
                             log = r["tick_log"] if "tick_log" in r else env.mjai_log
                             kyoku_slice = log[find_last_kyoku_start(log):]
                             snapshot = reconstruct_kyoku_state(kyoku_slice)
-                        board = rotate_kyoku_state(snapshot, p)
+                        board = rotate_kyoku_state(snapshot, p, game_mode)
                         board["turn"] = turn
                         if screen == "all":
                             shanten = int(riichienv.calculate_shanten(hand_to_136(board["human_hand"])))
@@ -1076,6 +1080,7 @@ class PuzzleBank:
             "wait_options": wait_options,
             "no_yaku_waits": missing,
             "at_furiten": at_furiten,
+            "game_mode": board.get("game_mode", "4p-red-half"),
             "board": board,
             "hidden_hands": extract_hidden_hands(env_snap, pov_seat) if env_snap is not None else {},
             "ron_tiles": compute_ron_tiles(env_snap, pov_seat) if env_snap is not None else [],
@@ -1088,6 +1093,7 @@ class PuzzleBank:
             "analysis": None,
         }
         job_meta = {
+            "game_mode": board.get("game_mode", "4p-red-half"),
             "env_snap": env_snap,
             "kyoku_events": kyoku_events,
             "pov_seat": pov_seat,
@@ -1146,14 +1152,16 @@ class PuzzleBank:
             if interrupted():
                 return None
             group = pending[start:start + batch_size]
-            inputs = [(public_history(item["kyoku_events"], item["pov_seat"]), item["pov_seat"])
-                      for item in group]
-            if interrupted():
-                return None
-            if batch_size > 1:
-                results = self.model.evaluate_puzzle_batch(inputs)
-            else:
-                results = [self.model.evaluate_history(*inputs[0])]
+            results = []
+            for east_only, items in groupby(group, lambda item: item["board"].get("game_mode") == "4p-red-east"):
+                inputs = [(public_history(item["kyoku_events"], item["pov_seat"]), item["pov_seat"])
+                          for item in items]
+                if interrupted():
+                    return None
+                if batch_size > 1:
+                    results.extend(self.model.evaluate_puzzle_batch(inputs, east_only=east_only))
+                else:
+                    results.append(self.model.evaluate_history(*inputs[0], east_only=east_only))
             for item, result in zip(group, results, strict=True):
                 item["outcome_rows"] = result["candidates"] if result else []
                 board = item["board"]
@@ -1364,7 +1372,7 @@ class PuzzleBank:
             raise ValueError("当前非操作回合，无法转为何切")
 
         kyoku_slice = list(env.mjai_log[kyoku_start:])
-        res = self.model.evaluate_history(public_history(kyoku_slice, pov), pov)
+        res = self.model.evaluate_history(public_history(kyoku_slice, pov), pov, east_only=game_mode == "4p-red-east")
         if not res:
             raise ValueError("缺少可评估的决策历史")
         all_cands = res.get("candidates") or res["top"]
@@ -1374,7 +1382,7 @@ class PuzzleBank:
         target_k = self._normalize_num_choices(max_choices)
 
         turn = max(1, int(states[pov].at_turn))
-        board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), pov)
+        board = rotate_kyoku_state(reconstruct_kyoku_state(kyoku_slice), pov, game_mode)
         board["turn"] = turn
         stage, _, _ = self._classify_scenarios(env, all_cands, board)
         sh_pov, waits = compute_hand_shanten_waits(list(env.hands[pov]), states[pov])

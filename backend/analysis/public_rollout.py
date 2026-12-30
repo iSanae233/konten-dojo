@@ -30,7 +30,7 @@ def _evidence_sites(events, seat):
     return chosen
 
 
-def _plausibility(model, histories, sites, scheduler=None):
+def _plausibility(model, histories, sites, scheduler=None, east_only=False):
     """Softly tilt candidate worlds by native actor regret at observed tedashi sites."""
     if not sites:
         return np.zeros(len(histories))
@@ -39,7 +39,7 @@ def _plausibility(model, histories, sites, scheduler=None):
         declared = histories[0][idx-1]["type"] == "reach"
         by_actor.setdefault(actor, []).append((idx-int(declared), tile + 100*declared))
     losses = np.zeros(len(histories))
-    with actor_lane(model, existing=scheduler) as lane:
+    with actor_lane(model, existing=scheduler, east_only=east_only) as lane:
         if getattr(lane, "cuda", False):
             import torch
             try:
@@ -87,7 +87,7 @@ def sample_worlds(position, n, seed, model, *, condition=True, cancelled=None, s
         seeds = [(seed + i*10007 + j*97) for i in range(start,stop) for j in range(width)]
         proposals = list(model._encode_pool.map(position.sample,seeds))
         attempts += sum(a for _,_,a in proposals)
-        gaps = _plausibility(model,[h for _,h,_ in proposals],sites,scheduler)
+        gaps = _plausibility(model,[h for _,h,_ in proposals],sites,scheduler,position.east_only)
         for k, idx in enumerate(range(start,stop)):
             offset = k*width
             if width > 1:
@@ -100,7 +100,7 @@ def sample_worlds(position, n, seed, model, *, condition=True, cancelled=None, s
 
 
 def _legal_pair(position, first, other, model):
-    decision = model.evaluate_history(position.events, position.seat, need_outcome=False)
+    decision = model.evaluate_history(position.events, position.seat, need_outcome=False, east_only=position.east_only)
     actions = []
     for opt in (first, other):
         matches = [a for a in (decision or {}).get("actions", [])
@@ -131,8 +131,9 @@ def _continuation(replies, cut, alternative):
 class PublicRun:
     """Keep the sampled starts and first outcomes private until the pick arrives."""
 
-    def __init__(self, events, seat, n, model, seed=51423, condition=True, base_run=None):
-        self.position = PublicPosition.from_events(events, seat)
+    def __init__(self, events, seat, n, model, seed=51423, condition=True, base_run=None,
+                 *, game_mode="4p-red-half"):
+        self.position = PublicPosition.from_events(events, seat, game_mode)
         self.n, self.model, self.seed = n, model, seed
         self.condition = condition
         self.worlds = None
@@ -146,7 +147,7 @@ class PublicRun:
         self.other = None
         if (base_run is not None and base_run.n < n and base_run.seed == seed
                 and base_run.position.seat == seat and base_run.position.events == self.position.events
-                and base_run.model is self.model
+                and base_run.position.east_only == self.position.east_only and base_run.model is self.model
                 and base_run.condition == condition and base_run.diagnostics and base_run.raw_stats):
             self._base_n = self.completed = base_run.n
             self._base_raw_stats = dict(base_run.raw_stats)
@@ -178,7 +179,7 @@ class PublicRun:
             raise InterruptedError
         if option_key(first) in self.stats and (not other or option_key(other) in self.stats):
             return self._compute(first, other, cancelled, None)
-        with actor_lane(self.model, cancelled, large=self.n >= 500) as lane:
+        with actor_lane(self.model, cancelled, large=self.n >= 500, east_only=self.position.east_only) as lane:
             return self._compute(first, other, cancelled, lane)
 
     def _compute(self, first, other, cancelled, lane):
@@ -240,8 +241,8 @@ class PublicRun:
 
 
 def public_rollout(events, seat, first, other, *, n=80, seed=51423, condition=True, cancelled=None,
-                   model=None):
-    run = PublicRun(events, seat, n, model or SatoriModel.get(), seed, condition)
+                   model=None, game_mode="4p-red-half"):
+    run = PublicRun(events, seat, n, model or SatoriModel.get(), seed, condition, game_mode=game_mode)
     options = _legal_pair(run.position, first, other, run.model)
     return run.compute(*options, cancelled)["report"]
 

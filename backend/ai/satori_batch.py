@@ -11,7 +11,7 @@ import numpy as np
 from .satori_actions import decode_actions, _slot
 from .satori_config import cuda_graph_enabled, encode_workers
 from .satori_live_runner import fatal_cuda_error
-from .satori_state import _parse_event
+from .satori_state import _parse_event, engine_for_mode
 from .rollout_bridge import GraphInputs, project
 
 _GIB = 1 << 30
@@ -234,11 +234,12 @@ class RolloutScheduler(AbstractContextManager):
     is one MJAI event or a sequence. The returned menu choice is owned by caller.
     Use a context manager so early loop exits release the native resources.
     """
-    def __init__(self, model, max_batch=192, bot=None, use_cuda_graph=None):
+    def __init__(self, model, max_batch=192, bot=None, use_cuda_graph=None, *, east_only: bool = False):
         if not 4 <= max_batch <= 192 or max_batch % 4:
             raise ValueError("Expected 4..192 rows in complete tables")
         self.model = model
-        self.engine = getattr(model, "engine", model)
+        self.east_only = east_only
+        self.engine = engine_for_mode(getattr(model, "engine", model), east_only)
         self.bot = bot or self.engine.bot
         self.cuda = self.engine.device == "cuda"
         self.width = max_batch

@@ -1,7 +1,8 @@
-"""South-four point thresholds from the two actual tenpai lines."""
+"""Late-game point thresholds from the two actual tenpai lines."""
 
 from backend.ai.satori_engine import TILE_CN
 from backend.analysis.win_values import target_seat
+from backend.engine.board_utils import placement_topic
 
 _SEATS = ("自家", "下家", "对家", "上家")
 
@@ -45,7 +46,7 @@ def _example(left, right):
 
 def placing_tip(view, c, exp, ai_reach, user_reach) -> dict | None:
     """Compare one ordinary ron against a named opponent, never final placement."""
-    if view.get("round_label") != "南4局":
+    if not placement_topic(view):
         return None
     scores = view.get("scores")
     target = target_seat(scores)

@@ -34,6 +34,16 @@ class PlacingTipTests(unittest.TestCase):
             self.assertNotRegex("".join(tip.values()), "终局|第一|第[二三四]|胜率|必胜|逆转|Satori")
         return tip
 
+    def test_east_four_is_late_only_in_east_game(self):
+        b = dict(south_four(), round_label="东4局")
+        def topic():
+            return explain_discard(b, "6s", "6s", ai_reach=True)["explanation"]["topic"]
+        self.assertNotEqual(topic(), "东四顺位")
+        b["game_mode"] = "4p-red-east"
+        self.assertEqual(topic(), "东四顺位")
+        b["round_label"] = "南1局"
+        self.assertEqual(topic(), "南一顺位")
+
     def test_same_wait_different_payers(self):
         b = south_four()
         tip = self.tip(b)

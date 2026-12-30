@@ -42,7 +42,7 @@ class PublicPosition:
     open_threats: dict
 
     @classmethod
-    def from_events(cls, events, seat):
+    def from_events(cls, events, seat, game_mode="4p-red-half"):
         if not events or seat not in range(4) or events[0]["type"] != "start_kyoku":
             raise ValueError("缺少四人局起手")
         h = public_history(events, seat)
@@ -54,7 +54,7 @@ class PublicPosition:
         known = h[0]["tehais"][seat] + [e["pai"] for e in h if e["type"] == "tsumo" and e["actor"] == seat]
         if len(h[0]["tehais"][seat]) != 13 or any(t not in TILE_NAMES_37 for t in known):
             raise ValueError("本家手牌或摸牌不完整")
-        board = rotate_kyoku_state(reconstruct_kyoku_state(h), seat)
+        board = rotate_kyoku_state(reconstruct_kyoku_state(h), seat, game_mode)
         # A masked "?" cannot be removed by tile name. Infer *counts* at an
         # own draw from the number of fixed groups, never from a hidden hand.
         board["opp_hand_counts"] = [len(board["human_hand"])] + [
@@ -85,6 +85,10 @@ class PublicPosition:
         if board["riichi_declared"][0]:
             raise ValueError("本家已立直")
         return cls(h,seat,board,unseen_tiles(h,seat),forbidden,open_threats)
+
+    @property
+    def east_only(self):
+        return self.board["game_mode"] == "4p-red-east"
 
     def propose(self, rng: Random):
         """Assign every consumed tile to a private origin before filling survivors."""
@@ -185,7 +189,7 @@ class PublicPosition:
         for attempt in range(1,attempts+1):
             try:
                 h = self.propose(rng)
-                env = replay_public_world(h,self.seat,rng)
+                env = replay_public_world(h, self.seat, rng, self.board["game_mode"])
                 unknown = list(env.wall)
                 for p, hand in enumerate(env.hands):
                     if p != self.seat:

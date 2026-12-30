@@ -9,8 +9,10 @@ _CPU_LANE = _RolloutSlot()
 
 
 @contextmanager
-def actor_lane(model, cancelled=None, existing=None, *, large=False):
+def actor_lane(model, cancelled=None, existing=None, *, large=False, east_only=False):
     if existing is not None:
+        if existing.east_only != east_only:
+            raise ValueError("Rollout game mode mismatch")
         yield existing
         return
     width = (192 if large else 96) if model.is_cuda else 32
@@ -19,11 +21,11 @@ def actor_lane(model, cancelled=None, existing=None, *, large=False):
     lane = slot.acquire(token, model, cancelled)
     keep = None
     try:
-        if lane is not None and lane.width != width:
+        if lane is not None and (lane.width != width or lane.east_only != east_only):
             lane.release()
             lane = None
         if lane is None or lane._closed:
-            lane = RolloutScheduler(model, max_batch=width)
+            lane = RolloutScheduler(model, max_batch=width, east_only=east_only)
         lane.begin_job(cancelled)
         yield lane
         lane.end_job()

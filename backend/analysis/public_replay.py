@@ -126,7 +126,8 @@ def _verify(env, events, seat, remaining):
         raise ValueError("Replay state differs from sampled history")
 
 
-def replay_public_world(events: list[dict], seat: int, rng: random.Random) -> RiichiEnv:
+def replay_public_world(events: list[dict], seat: int, rng: random.Random,
+                        game_mode="4p-red-half") -> RiichiEnv:
     """Replay through a self action or response opportunity. Reject incomplete or illegal samples."""
     try:
         if (not isinstance(rng, random.Random) or type(seat) is not int or seat not in range(4)
@@ -147,7 +148,7 @@ def replay_public_world(events: list[dict], seat: int, rng: random.Random) -> Ri
                 or any(type(s) is not int for s in start["scores"])):
             raise ValueError("Invalid four-player starting position")
         wall, remaining = _wall(events, rng)
-        env = RiichiEnv(game_mode="4p-red-half", seed=0, validate_actions=True)
+        env = RiichiEnv(game_mode=game_mode, seed=0, validate_actions=True)
         obs = env.reset(oya=start["oya"], wall=wall, scores=start["scores"],
                         round_wind="ESWN".index(start["bakaze"]),
                         honba=start["honba"], kyotaku=start["kyotaku"])

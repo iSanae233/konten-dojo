@@ -15,7 +15,7 @@ from riichienv import ActionType
 
 from backend.ai.satori_actions import resolve_legal
 from backend.engine.board_utils import find_legal_idx
-from backend.replay.review_paipu import load_paipu_bytes
+from backend.replay.review_paipu import is_hanchan, load_paipu_bytes
 from backend.replay.recorded_actions import nine_terminals, split_dealer_hand
 
 
@@ -225,7 +225,7 @@ def build_majsoul_replay_spec(
     kyotaku = _first_int(rd.get("kyotaku"), rd.get("liqibang"), sk.get("kyotaku"))
     pov = int(pov_seat) % 4
 
-    mode = "4p-red-half" if game.get("is_hanchan", True) else "4p-red-east"
+    mode = "4p-red-half" if is_hanchan(game) else "4p-red-east"
     if game_mode in ("4p-red-half", "4p-red-east"):
         mode = game_mode
     env = riichienv.RiichiEnv(game_mode=mode, seed=0)

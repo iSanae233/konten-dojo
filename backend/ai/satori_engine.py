@@ -25,7 +25,7 @@ from .satori_scoring import (
     DISP_TEMP, Q_BAD_MIN, Q_BEST_MAX, decision_loss, display_weight, grade_q,
     normalize_decision, normalize_puzzle_decision,
 )
-from .satori_state import PlayerState, visible_event
+from .satori_state import PlayerState, engine_for_mode, visible_event
 
 DIFFICULTY_PRESETS = {
     "konten_max": {
@@ -116,6 +116,8 @@ class SatoriModel(AbstractContextManager):
         self._idle_sessions = {}
         self._actor_scheduler = None
         self.engine = load_bundle(path, device=default_device() if device is None else device, bot=bot)
+        # Native batch roots must share engine identity with their branches.
+        self._east_engine = engine_for_mode(self.engine, True)
         self.bot, self.device = self.engine.bot, self.engine.device
         self.is_cuda = self.device == "cuda"
         self.device_label = "CUDA BF16" if self.is_cuda else "CPU DLL"
@@ -134,30 +136,42 @@ class SatoriModel(AbstractContextManager):
             self._check()
             self._clients.add(client)
 
-    def open_live_session(self, seat, bot):
-        # PlayerState holds _infer_lock. Keep one spare per seat so a new
-        # table can be prepared before committing the swap of the old one.
+    def projector(self, seat, bot=None, east_only: bool = False):
         self._check()
-        session = self._idle_sessions.pop((bot, seat), None)
+        engine = self._east_engine if east_only else self.engine
+        return engine.projector(seat, bot)
+
+    def open_live_session(self, seat, bot, east_only: bool = False):
+        # PlayerState holds _infer_lock. Keep at most one table of spares.
+        self._check()
+        session = self._idle_sessions.pop((bot, seat, east_only), None)
         if session is not None:
             session.runner.resume()
             return session
+        engine = self._east_engine if east_only else self.engine
         if not self.is_cuda:
-            return self.engine.open_session(seat, bot)
+            return engine.open_session(seat, bot)
+        # Stale modes must not force every subsequent seat to recapture a graph.
+        if len(self._idle_sessions) == 4:
+            oldest = self._idle_sessions.pop(next(iter(self._idle_sessions)))
+            oldest.runner.resume()
+            oldest.close()
         import torch
         with torch.inference_mode(False):
-            session = self.engine.open_session(seat, bot)
+            session = engine.open_session(seat, bot)
+            session.east_only = east_only
             session.runner = live_runner(session.runner)
         return session
 
-    def release_live_session(self, session):
+    def release_live_session(self, session, east_only: bool = False):
+        key = session.bot, session.seat, east_only
         if (not self._closed and self.is_cuda and hasattr(session.runner, "park")
-                and (session.bot, session.seat) not in self._idle_sessions
+                and session.east_only == east_only and key not in self._idle_sessions
                 and len(self._idle_sessions) < 4):
             session.reset_hand()
             session.hand = -1
             session.runner.park()
-            self._idle_sessions[session.bot, session.seat] = session
+            self._idle_sessions[key] = session
         else:
             session.close()
 
@@ -174,22 +188,26 @@ class SatoriModel(AbstractContextManager):
                           chosen_q=choice["q"], chosen=choice, mjai=choice["mjai"])
             return result
 
-    def evaluate_history(self, events, seat, *, need_outcome=True):
+    def evaluate_history(self, events, seat, *, need_outcome=True, east_only: bool = False):
         """A hand snapshot without a real prefix is eligible only for rule-based teaching."""
         if isinstance(events, dict):
             return None
         history = [json.loads(e) if isinstance(e, str) else e for e in (events or ())]
         if not any(e["type"] == "start_kyoku" for e in history):
             return None
-        with PlayerState(seat, self) as state:
+        with PlayerState(seat, self, east_only=east_only) as state:
             state.update_events(history, need_outcome=need_outcome)
             return self.evaluate_state(state, seat, need_outcome=need_outcome)
 
-    def evaluate_puzzle_batch(self, items):
+    def evaluate_histories(self, items, *, east_only: bool = False, need_outcome=True):
+        return [self.evaluate_history(events, seat, east_only=east_only, need_outcome=need_outcome)
+                for events, seat in items]
+
+    def evaluate_puzzle_batch(self, items, *, east_only: bool = False):
         """Score independent one-hand public prefixes. Only decode their final decisions."""
         items = list(items)
         if not self.is_cuda:
-            return [self.evaluate_history(events, seat) for events, seat in items]
+            return self.evaluate_histories(items, east_only=east_only)
         import torch
 
         def project(item):
@@ -229,7 +247,7 @@ class SatoriModel(AbstractContextManager):
 
         with self._infer_lock:
             self._check()
-            engine = self.engine
+            engine = self._east_engine if east_only else self.engine
             private = puzzle_event_filter(engine)
             projected = enumerate(self._encode_pool.map(project, items))
         for batch in _sequence_batches((pair for pair in projected if pair[1]), frame_limit=256):
@@ -243,7 +261,7 @@ class SatoriModel(AbstractContextManager):
                     pass
                 torch.cuda.empty_cache()
                 for index, _ in batch:
-                    results[index] = self.evaluate_history(*items[index])
+                    results[index] = self.evaluate_history(*items[index], east_only=east_only)
         return results
 
     def evaluate_batch(self, items, cand_filter=None):
@@ -276,7 +294,7 @@ class SatoriModel(AbstractContextManager):
                 results.append(_choose(decode_actions(decision), difficulty, rng) if decision else None)
         return results
 
-    def review_hanchan(self, events, seats=(0, 1, 2, 3), *, need_outcome=True):
+    def review_hanchan(self, events, seats=(0, 1, 2, 3), *, need_outcome=True, east_only: bool = False):
         # The bundled review masks each seat before projection. Keep original event
         # offsets even if an importer emitted explicit pass markers.
         indexed = []
@@ -286,7 +304,8 @@ class SatoriModel(AbstractContextManager):
                 indexed.append((i, e))
         with self._infer_lock:
             self._check()
-            reports = self.engine.review_hanchan(
+            engine = self._east_engine if east_only else self.engine
+            reports = engine.review_hanchan(
                 [e for _, e in indexed], seats=tuple(seats), bot=self.bot, need_outcome=need_outcome)
         # Native reports already own host values. Formatting them needs no GPU lease.
         result = {}
@@ -299,10 +318,11 @@ class SatoriModel(AbstractContextManager):
                 result[seat].append(decision)
         return result
 
-    def create_batch_runner(self, max_batch=192, *, use_cuda_graph=None):
+    def create_batch_runner(self, max_batch=192, *, use_cuda_graph=None, east_only: bool = False):
         with self._infer_lock:
             self._check()
-            runner = self.engine.create_batch_runner(
+            engine = self._east_engine if east_only else self.engine
+            runner = engine.create_batch_runner(
                 max_batch=max_batch, bot=self.bot, use_cuda_graph=cuda_graph_enabled(use_cuda_graph))
             if self.is_cuda:
                 runner = CudaBatchRunner(runner)
@@ -328,7 +348,7 @@ class SatoriModel(AbstractContextManager):
             self._actor_scheduler = None
             if not self.is_cuda:
                 self.engine.model.close()
-            self.engine = None
+            self.engine = self._east_engine = None
         self._encode_pool.shutdown(wait=True, cancel_futures=True)
 
     def __exit__(self, *exc):

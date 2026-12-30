@@ -19,6 +19,16 @@ class LessonTests(unittest.TestCase):
         self.assertIn("若能自摸赤五索", plan)
         self.assertNotIn("一定", plan)
 
+    def test_east_only_and_extension(self):
+        o = board()
+        o.round_wind, o.kyoku_index = 0, 3
+        self.assertEqual(teach.lesson(o, RON, PASS)[0], "和牌取舍")
+        topic, line, *_ = teach.lesson(o, RON, PASS, "4p-red-east")
+        self.assertEqual(topic, "东四顺位")
+        self.assertIn("四位结束东风场", line)
+        o.round_wind, o.kyoku_index = 2, 0
+        self.assertEqual(teach.lesson(o, RON, PASS)[0], "西一顺位")
+
     def test_direct_hit_after_temp_furiten(self):
         o = board()
         info = teach.options(o, RON, PASS)

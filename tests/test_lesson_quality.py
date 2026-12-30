@@ -319,11 +319,11 @@ class LessonQuality(unittest.TestCase):
         model = SimpleNamespace(is_cuda=True)
         with patch("backend.analysis.rollout_driver.RolloutScheduler") as new:
             lane = new.return_value
-            lane._closed, lane.size, lane.width = False, 0, 96
+            lane._closed, lane.size, lane.width, lane.east_only = False, 0, 96, False
             for _ in range(2):
                 with actor_lane(model) as leased:
                     self.assertIs(leased, lane)
-            new.assert_called_once_with(model, max_batch=96)
+            new.assert_called_once_with(model, max_batch=96, east_only=False)
             self.assertEqual(lane.begin_job.call_count, 2)
             self.assertEqual(lane.end_job.call_count, 2)
             with self.assertRaises(InterruptedError), actor_lane(model):

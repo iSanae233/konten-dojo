@@ -149,6 +149,20 @@ def detect_paipu_format(raw_bytes: bytes) -> str:
 # =====================================================================
 # 2. Unified MJAI Event Stream Converters
 # =====================================================================
+def is_hanchan(data, label=None, default=True):
+    if isinstance(data.get("is_hanchan"), bool):
+        return data["is_hanchan"]
+    if data.get("game_mode") in ("4p-red-half", "4p-red-east"):
+        return data["game_mode"] == "4p-red-half"
+    if label is None:
+        label = data.get("room") or data.get("game_mode") or ""
+    if re.search("半[庄荘]|南[风風]", str(label)):
+        return True
+    if re.search("[东東][风風]|四麻[东東]", str(label)):
+        return False
+    return default
+
+
 def _convert_majsoul(data: dict) -> dict:
     head = data.get("head") or {}
     players = [p.get("nickname") or f"席{i}" for i, p in enumerate(head.get("players") or [])]
@@ -360,19 +374,28 @@ def _convert_majsoul(data: dict) -> dict:
             "events": normalize_events(mjai_evs),
         })
 
-    config = head.get("config") or {}
-    mode = config.get("mode")
+    config = head.get("config") or (head.get("rawHead") or {}).get("config") or {}
+    mode = config.get("mode", head.get("mode"))
     if isinstance(mode, dict):
         mode = mode.get("mode")
     meta = config.get("meta") or {}
-    mode_id = meta.get("modeId", meta.get("mode_id"))
-    half = str(mode) != "1" if str(mode) in ("1", "2") else str(mode_id) not in ("2", "5", "8", "11", "15")
+    mode_id = next((str(src[key]) for src in (meta, config, head)
+                    for key in ("modeId", "mode_id") if src.get(key)), "")
+    room = head.get("roomName") or head.get("room_name") or "雀魂四麻"
+    if str(mode) in ("1", "2"):
+        half = str(mode) == "2"
+    elif mode_id in ("2", "5", "8", "11", "15"):
+        half = False
+    elif mode_id in ("3", "6", "9", "12", "16"):
+        half = True
+    else:
+        half = is_hanchan(data, room)
     return {
         "source": "majsoul",
         "ms_uuid": data.get("uuid"),
-        "is_hanchan": head.get("is_hanchan", half),
+        "is_hanchan": is_hanchan(head, default=half),
         "wall_provenance": "original" if rounds_out and all(r["paishan"] for r in rounds_out) else "reconstructed",
-        "room": head.get("roomName") or "雀魂四麻",
+        "room": room,
         "players": players,
         "pov_seat": pov_seat,
         "final_scores": final_scores,
@@ -578,7 +601,7 @@ def _convert_tenhou_json(data: dict) -> dict:
     while len(players) < 4:
         players.append(f"席{len(players)}")
     title_arr = data.get("title") or []
-    room = str(title_arr[0]) if title_arr else "天凤四麻"
+    room = str(title_arr if isinstance(title_arr, str) else title_arr[0]) if title_arr else "天凤四麻"
 
     rounds_out = []
     final_scores = [25000, 25000, 25000, 25000]
@@ -765,10 +788,11 @@ def _convert_tenhou_json(data: dict) -> dict:
 
     rule = data.get("rule") or {}
     display = str(rule.get("disp", "") if isinstance(rule, dict) else rule)
-    half = "南" in display or "東" not in display
+    rule_name = display or room
+    half = "南" in rule_name or not re.search("[东東]", rule_name)
     return {
         "source": "tenhou",
-        "is_hanchan": data.get("is_hanchan", half),
+        "is_hanchan": is_hanchan(data, default=half),
         "wall_provenance": "reconstructed",
         "room": room,
         "players": players,
@@ -789,9 +813,17 @@ def _convert_dojo_mjai(data: dict) -> dict:
             continue
         sk = evs[0]
         chang = int(rd.get("chang", rd.get("round_wind", {"E": 0, "S": 1, "W": 2, "N": 3}.get(sk.get("bakaze", "E"), 0))))
-        ju = int(rd.get("ju", int(sk.get("kyoku", 1)) - 1))
+        dealer = rd.get("oya", sk.get("oya"))
+        ju = int(rd.get("ju", int(sk["kyoku"]) - 1 if "kyoku" in sk else dealer or 0))
+        oya = int(dealer) if dealer is not None else ju
         ben = int(rd.get("ben", rd.get("honba", sk.get("honba", 0))))
         liqibang = int(rd.get("liqibang", rd.get("kyotaku", sk.get("kyotaku", 0))))
+        scores = [int(x) for x in (rd.get("scores_start") or sk.get("scores") or [25000] * 4)]
+        if not (0 <= chang < 4 and 0 <= ju < 4 and 0 <= oya < 4):
+            raise ValueError("无效的场风、局数或庄家座位")
+        # Review consumes MJAI, while replay reconstruction reads the round fields.
+        evs[0] = dict(sk, bakaze="ESWN"[chang], kyoku=ju + 1, oya=oya,
+                      honba=ben, kyotaku=liqibang, scores=scores)
         rounds_out.append({
             "idx": int(rd.get("idx", i)),
             "label": str(rd.get("label") or round_label(chang, ju, ben)),
@@ -802,8 +834,8 @@ def _convert_dojo_mjai(data: dict) -> dict:
             "round_wind": chang,
             "honba": ben,
             "kyotaku": liqibang,
-            "oya": int(rd.get("oya", int(sk.get("oya", 0)))),
-            "scores_start": [int(x) for x in (rd.get("scores_start") or sk.get("scores") or [25000] * 4)],
+            "oya": oya,
+            "scores_start": scores,
             "dora_markers": list(rd.get("dora_markers") or ([sk["dora_marker"]] if sk.get("dora_marker") else [])),
             "ura_markers": list(rd.get("ura_markers") or []),
             "deltas": [int(x) for x in (rd.get("deltas") or [0, 0, 0, 0])],
@@ -815,8 +847,7 @@ def _convert_dojo_mjai(data: dict) -> dict:
         final_scores = (final_scores + [25000] * 4)[:4]
     return {
         "source": "dojo",
-        "is_hanchan": data.get("is_hanchan", data.get("game_mode") != "4p-red-east"
-                               if data.get("game_mode") else data.get("room") != "道场·东风"),
+        "is_hanchan": is_hanchan(data),
         "wall_provenance": "reconstructed",
         "room": str(data.get("room") or "道场全局"),
         "players": players[:4],
@@ -928,10 +959,10 @@ def _score_decision(rd, i, pov, turn, decision):
                 opponents=choice.get("opponents", []))
 
 
-def review_round_totals(events, seats, model):
+def review_round_totals(events, seats, model, *, east_only=False):
     """Grade actual moves in a live round with the same action matching as replay."""
     rd = {"idx": 0, "events": events}
-    reports = model.review_hanchan(events, seats=seats, need_outcome=True)
+    reports = model.review_hanchan(events, seats=seats, need_outcome=True, east_only=east_only)
     totals = {}
     for seat in seats:
         decisions = hits = 0
@@ -985,7 +1016,8 @@ def _evaluate_seats(game, seats, model):
                 counters[actor].advance(kind)
             locations.append((r, i, tuple(c.turn for c in counters)))
             events.append(event)
-    reviewed = model.review_hanchan(events, seats=seats, need_outcome=True)
+    reviewed = model.review_hanchan(events, seats=seats, need_outcome=True,
+                                    east_only=not is_hanchan(game))
     for pov in seats:
         for decision in reviewed.pop(pov):
             r, i, turns = locations[decision["metadata"]["event"]]
@@ -1079,7 +1111,7 @@ def _summarize_game(game, pov, decisions_by_round):
     return {
         "model_tag": MODEL_TAG,
         "source": game["source"],
-        "is_hanchan": game.get("is_hanchan", True),
+        "is_hanchan": is_hanchan(game),
         "wall_provenance": game.get("wall_provenance", "reconstructed"),
         "room": game["room"],
         "pov_seat": pov,
@@ -1139,7 +1171,7 @@ def evaluate_all_seats(raw_or_game, model: Optional[SatoriModel] = None) -> dict
     return {
         "model_tag": MODEL_TAG,
         "source": game["source"],
-        "is_hanchan": game.get("is_hanchan", True),
+        "is_hanchan": is_hanchan(game),
         "wall_provenance": game.get("wall_provenance", "reconstructed"),
         "room": game["room"],
         "pov_seat": game["pov_seat"],

@@ -5,6 +5,7 @@ from math import fsum, isfinite
 from backend.ai.satori_actions import mjai_to_deaka
 from backend.ai.satori_scoring import BAD_MIN_PT, PT_TO_DELTA_Q, display_weight
 from backend.analysis.intent_analyzer import compute_discard_ukeire, count_visible_tiles
+from backend.engine.board_utils import placement_topic
 from backend.teaching.radar import build_teaching_axes
 from .lesson_selection import TOPIC_ALIASES, TOPIC_NAMES, push_fold_alternative, threat_safety
 
@@ -247,7 +248,7 @@ def _share(attack, route):
 
 def _placement(board, a, b, *, favor_best=False):
     scores = board.get("scores", [])
-    if not board.get("round_label", "").startswith(("南3", "南三", "南4", "南四")) or len(scores) != 4:
+    if not placement_topic(board, include_third=True) or len(scores) != 4:
         return False
     bonus = 1000 * board.get("kyotaku", 0) + 300 * board.get("honba", 0)
     for score in scores[1:]:

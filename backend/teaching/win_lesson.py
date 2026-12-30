@@ -7,6 +7,7 @@ from riichienv.convert import tid_to_mjai
 from riichienv.hand import WINDS
 
 from backend.ai.satori_engine import TILE_CN
+from backend.engine.board_utils import placement_round, WIND_CN
 
 ROLES = {7: "役牌白", 8: "役牌发", 9: "役牌中", 10: "自风", 11: "场风", 12: "断幺九",
          15: "混全带幺九", 16: "一气通贯", 17: "三色同顺", 21: "对对和",
@@ -262,7 +263,7 @@ def _chance(info, seat):
     return "按明面打点，原听口还难换位，得改听做大或等别家失分。"
 
 
-def lesson(o, win, alternative):
+def lesson(o, win, alternative, game_mode="4p-red-half"):
     """Only describe the policy's real comparison, never settle using hidden tiles."""
     info = options(o, win, alternative)
     now = info["now"]
@@ -272,12 +273,14 @@ def lesson(o, win, alternative):
     change = ("仍是" + _RANK[after] if before == after else
               "能从" + _RANK[before] + "升到" + _RANK[after])
     kind = "自摸" if now["tsumo"] else "荣和"
-    south_four = o.round_wind == 1 and getattr(o, "kyoku_index", None) == 3
-    final = south_four and o.player_id != o.oya and now["leader_after"] >= 30000
+    index = getattr(o, "kyoku_index", None)
+    late = index is not None and placement_round(game_mode, o.round_wind, index)
+    match = "东风场" if game_mode == "4p-red-east" else "半庄"
+    final = late and o.player_id != o.oya and now["leader_after"] >= 30000
     value = "，" if info["live_draws"] <= 0 else f"约得 {now['gain']:,} 点，"
-    result = "预计以" + _RANK[after] + "结束半庄" if final and before == after else change
+    result = "预计以" + _RANK[after] + "结束" + match if final and before == after else change
     line = f"按明面估算，现在{kind}{value}{result}。"
-    topic = "南四顺位" if south_four else "和牌取舍"
+    topic = WIND_CN[o.round_wind] + "一二三四"[index] + "顺位" if late else "和牌取舍"
     cost = _cost(info).rstrip("。")
     follow = (cost + "，" if cost else "") + _chance(info, o.player_id)
     return topic, line, follow, None

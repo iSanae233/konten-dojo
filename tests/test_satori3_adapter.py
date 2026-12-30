@@ -300,7 +300,16 @@ class StateTests(unittest.TestCase):
                 with PlayerState(p, model) as state:
                     self.assertIs(state._session, sessions[p] if p else other)
             self.assertEqual(engine.open_session.call_count, 5)
-        for session in sessions + [other]:
+            with PlayerState(3, model, east_only=True) as east:
+                east_session = east._session
+                self.assertIsNot(east_session, sessions[3])
+            self.assertEqual(len(model._idle_sessions), 4)
+            self.assertIs(model._idle_sessions["C", 3, True], east_session)
+            self.assertIs(model._idle_sessions["C", 3, False], sessions[3])
+            with PlayerState(3, model, east_only=True) as again:
+                self.assertIs(again._session, east_session)
+            self.assertEqual(engine.open_session.call_count, 6)
+        for session in sessions + [other, east_session]:
             session.close.assert_called_once()
 
     def test_private_incremental_cache_and_fork(self):
@@ -743,6 +752,60 @@ def _policy(result):
 
 @unittest.skipUnless(os.getenv("DOJO_MODEL_TEST") == "1", "host DLL required")
 class HardwareTests(unittest.TestCase):
+    def test_east_four_projection_live_review_and_batches(self):
+        from contextlib import closing
+        from backend.engine.session import GameSession
+        from backend.engine.session_snapshot import DecisionSnapshot
+        from backend.puzzle.puzzle_gen import PuzzleBank
+        from backend.analysis.public_worlds import PublicPosition
+
+        mode = "4p-red-east"
+        init = dict(oya=3, honba=2, kyotaku=1, scores=[32000, 27000, 23000, 17000])
+        game = GameSession(mode, seed=3104, human_seat=3, init_state=init)
+        events = game.env.mjai_log[game.kyoku_start_idx:]
+        with SatoriModel(device="cpu") as model, patch.object(SatoriModel, "get", return_value=model):
+            cells = []
+            for east in (False, True, False):
+                with closing(model.projector(3, east_only=east)) as proj:
+                    for e in events:
+                        frame = proj.apply(visible_event(e, 3))
+                    cells.append(frame.cells.copy())
+            self.assertFalse(np.array_equal(cells[0], cells[1]))
+            np.testing.assert_array_equal(cells[0], cells[2])
+            half = model.evaluate_history(events, 3)
+            east = model.evaluate_history(events, 3, east_only=True)
+            self.assertGreater(max(abs(v - _policy(half)[k]) for k, v in _policy(east).items()), 1e-4)
+            self._compare(east, model.review_hanchan(events, east_only=True)[3][-1], 1e-4)
+            self._compare(half, model.evaluate_histories([(events, 3)])[0], 1e-4)
+            with closing(game):
+                self.assertTrue(all(state.east_only for state in game.states))
+                self._compare(east, game._human_decision(), 1e-4)
+                with game.states[3].clone() as child:
+                    child.reset_hand()
+                    child.update_events(events, need_outcome=False)
+                    self._compare(east, model.evaluate_state(child, 3), 1e-4)
+                snapshot = DecisionSnapshot.capture(game)
+                snapshot.evict()
+                snapshot.restore(game)
+                self._compare(east, model.evaluate_state(game.states[3], 3), 1e-4)
+                bank = PuzzleBank()
+                puzzle = bank.build_puzzle_from_replay(3104, mode, 3, [], init_state=init)
+                for obj in (puzzle, puzzle["board"], puzzle["replay"]):
+                    self.assertEqual(obj["game_mode"], mode)
+                history, seat, actions, saved = bank.public_inputs(puzzle["puzzle_id"])
+                self.assertEqual(saved, mode)
+                self.assertEqual(actions[0]["action_id"], east["best_action_id"])
+                pos = PublicPosition.from_events(history, seat, saved)
+                with patch("backend.analysis.public_replay.RiichiEnv", wraps=RiichiEnv) as make:
+                    env, prefix, _ = pos.sample(123)
+                    self.assertEqual(make.call_args.kwargs["game_mode"], mode)
+                    self.assertEqual((env.round_wind, env.kyoku_idx, env.honba, env.riichi_sticks), (0, 3, 2, 1))
+                with RolloutScheduler(model, max_batch=4, east_only=True) as lane:
+                    lane.begin_job(None)
+                    menu = lane.seed_worlds([prefix], 1)[seat]
+                    for row in menu:
+                        self.assertAlmostEqual(row["prob"], _policy(east)[row["action_id"]], delta=1e-4)
+
     def test_history_review_batch_and_privacy(self):
         env, _ = _deal()
         events = list(env.mjai_log)
@@ -832,7 +895,13 @@ class HardwareTests(unittest.TestCase):
             a = cpu.evaluate_history(events, 0)
             with torch.inference_mode():
                 b = gpu.evaluate_history(events, 0)
-            live = gpu._idle_sessions[gpu.bot, 0].runner
+            east = gpu.evaluate_history(events, 0, east_only=True)
+            self.assertIsNot(gpu._idle_sessions[gpu.bot, 0, False], gpu._idle_sessions[gpu.bot, 0, True])
+            self._compare(east, cpu.evaluate_history(events, 0, east_only=True), .025)
+            self._compare(east, gpu.review_hanchan(events, east_only=True)[0][-1], .025)
+            self._compare(east, gpu.evaluate_puzzle_batch([(events, 0)], east_only=True)[0], .025)
+            self._compare(b, gpu.evaluate_history(events, 0), .001)
+            live = gpu._idle_sessions[gpu.bot, 0, False].runner
             self.assertFalse(live.cache.position.is_inference())
             live.reset()
             self._compare(a, b, .025)

@@ -20,6 +20,7 @@ def _payload(kind, fields):
 
 
 def project(proj, raw, seat, need_actions=True, *, buffer_slot=None):
+    # The native projector owns the game mode for its entire history.
     event = visible_event(raw, seat)
     if event["type"] == "none":
         return None

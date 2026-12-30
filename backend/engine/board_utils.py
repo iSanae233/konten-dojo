@@ -423,7 +423,22 @@ def reconstruct_kyoku_state(kyoku_events: List[dict]) -> Dict[str, Any]:
     }
 
 
-def rotate_kyoku_state(snap: Dict[str, Any], pov_seat: int) -> Dict[str, Any]:
+def placement_round(game_mode, wind, index, *, include_third=False):
+    last_wind = 0 if game_mode == "4p-red-east" else 1
+    return wind > last_wind or (wind == last_wind and index >= (2 if include_third else 3))
+
+
+def placement_topic(board, *, include_third=False):
+    label = board.get("round_label") or ""
+    if len(label) < 2 or label[0] not in WIND_CN or label[1] not in "1234一二三四":
+        return None
+    index = "1234一二三四".index(label[1]) % 4
+    if placement_round(board.get("game_mode"), WIND_CN.index(label[0]), index, include_third=include_third):
+        return label[0] + "一二三四"[index] + "顺位"
+    return None
+
+
+def rotate_kyoku_state(snap: Dict[str, Any], pov_seat: int, game_mode="4p-red-half") -> Dict[str, Any]:
     """Rotate a reconstructed kyoku state so pov_seat becomes seat 0 (bottom)."""
     order = [(pov_seat + i) % 4 for i in range(4)]
     rot_oya = (snap["oya"] - pov_seat) % 4
@@ -441,6 +456,7 @@ def rotate_kyoku_state(snap: Dict[str, Any], pov_seat: int) -> Dict[str, Any]:
         has_drawn_gap = False
 
     return {
+        "game_mode": game_mode,
         "round_label": f"{snap['bakaze_cn']}{snap['kyoku']}局",
         "honba": snap["honba"],
         "kyotaku": snap["kyotaku"],

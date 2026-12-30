@@ -392,6 +392,8 @@ def refresh_review(entry_id: str, raw_bytes: bytes, review_res: dict) -> dict:
             prior = saved.setdefault(i, seat)
             for key in (*_POV_FIELDS, "overall_play", "luck_version", "luck_summary", "bad_count", "bads"):
                 prior[key] = seat[key]
+        if "is_hanchan" in review_res:
+            entry["is_hanchan"] = review_res["is_hanchan"]
         entry.update(**_metadata(entry), model_tag=MODEL_TAG, overall_play=pov["overall_play"],
                      bad_count=pov["bad_count"], seats=list(saved.values()),
                      **{key: pov[key] for key in _POV_FIELDS})
@@ -599,7 +601,7 @@ def _visible_entry(entry: dict) -> dict:
                     entry[key] = pov.get(key)
         return entry
     fields = ("id", "starred", "tags", "ms_uuid", "category", "source", "created_at", "time_str", "title",
-              "room", "pov_seat", "pov_name", "rank", "score")
+              "room", "is_hanchan", "pov_seat", "pov_name", "rank", "score")
     return dict({key: entry[key] for key in fields if key in entry},
                 model_tag=entry.get("model_tag"), read_only=True)
 

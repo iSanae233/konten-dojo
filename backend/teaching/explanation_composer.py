@@ -6,6 +6,7 @@ from backend.teaching.decision_tip import attribution, hand_direction, shape_det
 from backend.teaching.hand_diagram import hand_diagram
 from backend.teaching.listening_tip import listening_tip, ready_or_wait
 from backend.teaching.placing_tip import placing_tip
+from backend.engine.board_utils import placement_topic
 from backend.ai.satori_identity import MODEL_DISPLAY_NAME
 from backend.teaching.native_evidence import native_contrast
 
@@ -59,7 +60,7 @@ def _native_card(view, c, ar, ur, evidence):
         extra.append(("听口" if min(sa, sb) == 0 else "牌形", shape))
     placing = placing_tip(view, c, exp, ar, ur)
     if placing:
-        topic = "南四顺位"
+        topic = placement_topic(view)
         extra.append(("点况", placing["lead"] + placing["follow"]))
     elif facts[2:]:
         extra.append(facts[2])
@@ -131,7 +132,7 @@ def _compose(view, c, ar, ur, evidence):
         return native
     placing = placing_tip(view, c, exp, ar, ur)
     if placing:
-        return _card("南四顺位", "顺位决策", placing["lead"], None, ("点况", placing["follow"]))
+        return _card(placement_topic(view), "顺位决策", placing["lead"], None, ("点况", placing["follow"]))
 
     a, b = TILE_CN[c["ai_pai"]], TILE_CN[c["user_pai"]]
     sa, sb = c["ai_shanten"], c["user_shanten"]

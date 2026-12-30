@@ -136,7 +136,7 @@ class GameSession:
             seats = []
             try:
                 for i in range(4):
-                    seats.append(PlayerState(i, model, live=True))
+                    seats.append(PlayerState(i, model, live=True, east_only=self.game_mode == "4p-red-east"))
                 self._states = seats
                 if not self._defer_sync:
                     self._sync_all_present()
@@ -256,7 +256,8 @@ class GameSession:
         if kyoku_slice and callable(getattr(self.model, "review_hanchan", None)):
             bots = tuple(s for s in range(4) if s != self.human_seat)
             # Grading uses calibrated relative_pt, which requires Outcome temperature.
-            for seat, totals in review_round_totals(kyoku_slice, bots, self.model).items():
+            for seat, totals in review_round_totals(kyoku_slice, bots, self.model,
+                                                    east_only=self.game_mode == "4p-red-east").items():
                 for key, value in totals.items():
                     ev[key][seat] = value
         play_scores = []
@@ -281,7 +282,7 @@ class GameSession:
 
         order = self._ui_order()
         try:
-            lesson = round_lesson(kyoku_slice, self.human_seat, ev["moments"])
+            lesson = round_lesson(kyoku_slice, self.human_seat, ev["moments"], self.game_mode)
         except Exception:
             logging.exception("Could not prepare the optional round lesson")
             lesson = None
@@ -622,7 +623,7 @@ class GameSession:
             if snap["riichi_declared"][s] or sum(m["type"] != "ankan" for m in snap["melds"][s]) >= 2:
                 return None
 
-        board = rotate_kyoku_state(snap, p)
+        board = rotate_kyoku_state(snap, p, self.game_mode)
         visible = count_visible_tiles(board)
         ranks = {}
         for action in legal:
@@ -665,7 +666,7 @@ class GameSession:
             if h in self.obs_map and self._is_human_auto_riichi_tsumogiri():
                 # Preserve the draw's defense before the discard advances the state.
                 snap = reconstruct_kyoku_state(self.env.mjai_log[self.kyoku_start_idx:])
-                self._refresh_table_danger(rotate_kyoku_state(snap, h), forced=True)
+                self._refresh_table_danger(rotate_kyoku_state(snap, h, self.game_mode), forced=True)
                 actions[h] = self.obs_map[h].legal_actions()[0]
             for p, obs in self.obs_map.items():
                 if p == h:
@@ -735,7 +736,7 @@ class GameSession:
         mine = selected_row(obs, chosen, options, declared=bool(pending))
         self._record_eval(h, original, mine)
         note = live_feedback(history, h, turn, legal, chosen, options, declared=bool(pending),
-                             observation=obs, actual_id=mine["action_id"])
+                             observation=obs, actual_id=mine["action_id"], game_mode=self.game_mode)
         moment = record_choice(end, turn, mine, original, note)
         if moment:
             ev["moments"].append(moment)
@@ -848,7 +849,7 @@ class GameSession:
                 raise ValueError("上手复盘已失效或模拟选项不匹配")
             keys = ("action_idx", "action_id", "mjai_type", "pai", "consumed", "native_mjai")
             actions = [{k: note[role][k] for k in keys} for role in roles]
-            return history, self.human_seat, actions
+            return history, self.human_seat, actions, self.game_mode
 
     def set_difficulties(self, diffs: List[str]):
         with self.lock:
@@ -870,7 +871,7 @@ class GameSession:
             snap = reconstruct_kyoku_state(kyoku_evs)
             self._ui_cache = (key, kyoku_evs, snap, compute_ron_tiles(self.env, h))
         _, kyoku_evs, snap, ron_tiles = self._ui_cache
-        rot = rotate_kyoku_state(snap, h)
+        rot = rotate_kyoku_state(snap, h, self.game_mode)
 
         opening = self._states is None
         waiting_bots = self._needs_bot_step(sync=not (opening or read_only))

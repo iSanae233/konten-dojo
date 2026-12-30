@@ -170,7 +170,7 @@ async function loadPuzzleLessonEvidence(target, pick) {
   const token = lessonRequest = {target, key, controller:globalThis.AbortController && new AbortController()};
   const {human_hand, discards, melds, dora_markers, riichi_declared, round_label, seat_winds} = target.board;
   const board = {
-    human_hand, discards, melds, dora_markers, riichi_declared, round_label,
+    game_mode: target.board.game_mode, human_hand, discards, melds, dora_markers, riichi_declared, round_label,
     seat_winds: target._missingWinds ? undefined : seat_winds, oya: target.board.oya,
     scores: target._missingScores ? undefined : target.board.scores, live_left: target.board.live_left,
     kyotaku: target._missingSticks ? undefined : target.board.kyotaku,

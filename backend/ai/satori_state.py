@@ -1,6 +1,6 @@
 """A private, incremental four-player MJAI view. No model import at module load."""
 from contextlib import AbstractContextManager, contextmanager
-from copy import deepcopy
+from copy import copy, deepcopy
 from functools import lru_cache
 import json
 from threading import RLock
@@ -163,8 +163,25 @@ class _RonTracker:
         return frame
 
 
+def engine_for_mode(engine, east_only):
+    # Session.reset_hand/clone and both review backends call engine.projector.
+    # Bind only the private view. Weights and the DLL remain shared.
+    if not east_only:
+        return engine
+    view = copy(engine)
+
+    def projector(seat, bot=None):
+        if seat not in range(4):
+            raise ValueError(seat)
+        return engine.lib.new_projector(players=4, seat=seat, east_only=True, bot=engine._bot(bot))
+
+    view.projector = projector
+    return view
+
+
 class PlayerState(AbstractContextManager):
-    def __init__(self, seat, model, bot=None, *, live=False):
+    def __init__(self, seat, model, bot=None, *, live=False, east_only: bool = False):
+        self.east_only = east_only
         if seat not in range(4):
             raise ValueError(seat)
         # Retain the live keyword for callers. All single-seat evaluations now share the lease path.
@@ -180,14 +197,16 @@ class PlayerState(AbstractContextManager):
 
     def _open_session(self):
         opener = getattr(self.model, "open_live_session", None)
-        return (opener or self.engine.open_session)(self.seat, self.bot)
+        if opener:
+            return opener(self.seat, self.bot, east_only=self.east_only)
+        return engine_for_mode(self.engine, self.east_only).open_session(self.seat, self.bot)
 
     def _release(self, session):
         release = getattr(self.model, "release_live_session", None)
         if release is None:
             session.close()
         else:
-            release(session)
+            release(session, east_only=self.east_only)
 
     @contextmanager
     def _probe(self):
@@ -218,6 +237,8 @@ class PlayerState(AbstractContextManager):
             self._check()
             self._session.reset_hand()
             self._clear()
+
+    reset = reset_hand
 
     def clone(self):
         with self._lock:

@@ -24,6 +24,7 @@ from tests.lesson_fixtures import native_cut
 class LiveBotTests(TestCase):
     def setUp(self):
         s = self.session = GameSession.__new__(GameSession)
+        s.game_mode = "4p-red-east"
         s.human_seat = 0
         s.difficulties = ["human", "expert", "master", "saint"]
         s.model = Mock()
@@ -108,7 +109,7 @@ class LiveBotTests(TestCase):
         with (patch("backend.engine.session.compute_kyoku_luck", return_value=luck),
               patch("backend.engine.session.round_lesson", return_value=None)):
             ratings = s._compute_round_ratings(events, {}, [], [0]*4)
-        s.model.review_hanchan.assert_called_once_with(events, seats=(0, 1, 3), need_outcome=True)
+        s.model.review_hanchan.assert_called_once_with(events, seats=(0, 1, 3), need_outcome=True, east_only=True)
         self.assertEqual(ratings["decisions"], [3, 0, 1, 0])
         w = board_utils.menu_weight(rows)
         self.assertEqual(ratings["play_scores"], [97, None, board_utils.compute_play_score(.8*w, w), None])
@@ -191,6 +192,7 @@ class ScoringTests(TestCase):
     def test_weighted_live_and_review_scores(self):
         session = GameSession.__new__(GameSession)
         session.human_seat = 0
+        session.game_mode = "4p-red-half"
         session._match_eval = [dict(play=[], luck=[]) for _ in range(4)]
         luck = dict(score=50, tag="", init_shanten=2, luck_factors={}, luck_summary="")
         scores = [25000] * 4
@@ -299,12 +301,42 @@ class TeachingTests(TestCase):
             picked, = [o for o in puzzle["options"] if o["is_actual"]]
             self.assertEqual(picked["native_mjai"]["tsumogiri"], drawn)
 
+    def test_game_length_metadata(self):
+        for head, half in (
+            (dict(config=dict(category=1, mode=dict(mode=1))), False),
+            (dict(config=dict(category=4, mode="2"), roomName="比赛场·东风"), True),
+            (dict(config=dict(category=2, meta=dict(modeId=15))), False),
+            (dict(config=dict(meta=dict(mode_id=16)), roomName="东风"), True),
+            (dict(roomName="友人场·四麻东风"), False),
+            (dict(roomName="比赛场·四麻東風"), False),
+            (dict(roomName="比赛场·四麻半庄"), True),
+            (dict(rawHead=dict(config=dict(mode=1))), False),
+            (dict(is_hanchan=False, config=dict(mode=2)), False),
+            ({}, True),
+        ):
+            with self.subTest(head=head):
+                self.assertIs(review._convert_majsoul(dict(head=head))["is_hanchan"], half)
+        for rule, half in (("鳳東喰赤", False), (dict(disp="四麻东风"), False),
+                           (dict(disp="鳳南喰赤"), True), ({}, True)):
+            self.assertIs(review._convert_tenhou_json(dict(rule=rule))["is_hanchan"], half)
+        for mode in (dict(game_mode="4p-red-east"), dict(room="道场·东风"), dict(is_hanchan=False)):
+            self.assertFalse(review._convert_dojo_mjai(mode)["is_hanchan"])
+
+    def test_dojo_round_fields_reach_the_model_prefix(self):
+        start = dict(type="start_kyoku")
+        rd = dict(chang=2, ju=3, honba=2, kyotaku=1, events=[start], scores_start=[32000, 27000, 23000, 17000])
+        game = review._convert_dojo_mjai(dict(rounds=[rd]))
+        self.assertEqual(game["rounds"][0]["events"][0], dict(start, bakaze="W", kyoku=4,
+                         oya=3, honba=2, kyotaku=1, scores=rd["scores_start"]))
+        self.assertEqual(start, dict(type="start_kyoku"))
+
     def test_tenhou_east_takeover(self):
         hands = " ".join(f'hai{s}="{",".join(str(i) for i in range(s, 52, 4))}"' for s in range(4))
         raw = (f'<mjloggm><GO type="161"/><INIT seed="0,0,0,1,2,54" oya="0" '
                f'ten="250,250,250,250" {hands}/><T53/></mjloggm>').encode()
         game = review.load_paipu_bytes(raw)
         self.assertFalse(game["is_hanchan"])
+        self.assertEqual(extract_turn_snapshot(game, 1, 1)["game_mode"], "4p-red-east")
         self.assertTrue(review.load_paipu_bytes(raw.replace(b"161", b"169"))["is_hanchan"])
         spec = build_majsoul_replay_spec(game, round_idx=1, ev_idx=2, pov_seat=0)
         self.assertEqual(spec["game_mode"], "4p-red-east")

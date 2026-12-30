@@ -292,7 +292,9 @@ def api_public_rollout(req: PublicRolloutReq):
         bank = get_puzzle_bank()
         inputs = (get_session().live_public_inputs(req.puzzle_id, req.n, req.other_idx, req.other_id)
                   if req.puzzle_id.startswith("live:") else bank.public_inputs(req.puzzle_id))
-        return bank.start_analysis(*inputs, req.n, req.other_idx, other_id=req.other_id)
+        events, seat, actions, game_mode = inputs
+        return bank.start_analysis(events, seat, actions, req.n, req.other_idx,
+                                   other_id=req.other_id, game_mode=game_mode)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

@@ -412,7 +412,7 @@ class BackendE2E(unittest.TestCase):
                 for actor in {p for _, p, _ in sites}
             }) / len(sites)
             incremental = _plausibility(self.model, histories, sites,
-                                        SimpleNamespace(size=lane.size, advance_menus=lane.advance_menus))
+                                        SimpleNamespace(size=lane.size, east_only=lane.east_only, advance_menus=lane.advance_menus))
         for x, y in zip(full, incremental):
             self.assertAlmostEqual(x, y, delta=.10)
 
@@ -428,7 +428,8 @@ class BackendE2E(unittest.TestCase):
                 torch.cuda.empty_cache()
                 torch.cuda.reset_peak_memory_stats()
             start = time.perf_counter()
-            run = PublicRun(events, seat, n, self.model)
+            mode = "4p-red-east" if n == 500 else "4p-red-half"
+            run = PublicRun(events, seat, n, self.model, game_mode=mode)
             self.assertEqual(run.completed, 0)
             result = run.compute(first, other, None)
             if CUDA:
@@ -446,6 +447,7 @@ class BackendE2E(unittest.TestCase):
             self.assertLessEqual(peak, 5)
             if CUDA:
                 self.assertIsNotNone(self.model._actor_scheduler, "actor graph was not retained")
+                self.assertEqual(self.model._actor_scheduler.east_only, mode == "4p-red-east")
                 runner = self.model._actor_scheduler._runner
                 reserved = torch.cuda.memory_reserved() / 2**30
                 print(f"Idle reserved {reserved:.3f} GiB, actor batch {runner.n}")

@@ -33,7 +33,7 @@ from backend.ai.satori_engine import (
     SatoriModel,
     TILE_NAMES_37,
 )
-from backend.replay.review_paipu import load_paipu_bytes, ms_to_mjai
+from backend.replay.review_paipu import is_hanchan, load_paipu_bytes, ms_to_mjai
 
 
 def normalize_tile_arg(t: str) -> str:
@@ -95,6 +95,7 @@ def extract_turn_snapshot(game: dict, round_idx: int, turn_no: Optional[int] = N
                     if nxt["type"] in ("end_kyoku", "hora", "ryukyoku", "ankan", "kakan"):
                         break
                 return {
+                    "game_mode": "4p-red-half" if is_hanchan(game) else "4p-red-east",
                     "events": public_history(evs[:i+1], pov),
                     "round_idx": round_idx,
                     "label": rd["label"],
@@ -126,7 +127,7 @@ def run_paired_simulation(
     if not snap.get("events"):
         raise ValueError("缺少真实局面历史，无法进行时序推演")
     pov = snap["pov"]
-    position = PublicPosition.from_events(snap["events"], pov)
+    position = PublicPosition.from_events(snap["events"], pov, snap.get("game_mode", "4p-red-half"))
     if not choices_mjai or len(set(choices_mjai)) != len(choices_mjai):
         raise ValueError("需要不同的候选切牌")
     diff_label = DIFFICULTY_PRESETS.get(difficulty, {}).get("short", difficulty)
@@ -136,7 +137,7 @@ def run_paired_simulation(
 
     t0 = time.time()
     by_tile = {c: [None] * trials for c in choices_mjai}
-    with actor_lane(model) as lane:
+    with actor_lane(model, east_only=position.east_only) as lane:
         branches = len(choices_mjai)
         size = lane.size // (branches * 4)
         if not size:

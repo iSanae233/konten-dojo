@@ -51,14 +51,14 @@ class DecisionGradeTests(unittest.TestCase):
         from unittest.mock import Mock
 
         events = [dict(type="tsumo", actor=seat) for seat in range(4)]
-        game = {"rounds": [dict(idx=0, events=events[:2]), dict(idx=1, events=[]),
+        game = {"is_hanchan": False, "rounds": [dict(idx=0, events=events[:2]), dict(idx=1, events=[]),
                            dict(idx=2, events=events[2:])]}
         model = Mock()
         model.review_hanchan.return_value = {s: [dict(metadata=dict(event=s))] for s in range(4)}
         with (patch.object(review, "_score_decision", lambda rd, i, s, turn, d: (rd["idx"], i, s)),
               patch.object(review, "_summarize_game", lambda game, seat, rounds: dict(rounds=rounds))):
             result = review._evaluate_seats(game, range(4), model)
-        model.review_hanchan.assert_called_once_with(events, seats=(0,1,2,3), need_outcome=True)
+        model.review_hanchan.assert_called_once_with(events, seats=(0,1,2,3), need_outcome=True, east_only=True)
         for s in range(4):
             self.assertEqual(result[s]["rounds"][1], [])
             self.assertEqual(result[s]["rounds"][s//2*2], [(s//2*2, s%2, s)])
@@ -69,6 +69,7 @@ class DecisionGradeTests(unittest.TestCase):
 
         session = GameSession.__new__(GameSession)
         session.lock = Lock()
+        session.game_mode = "4p-red-east"
         session.human_seat = 2
         session.pending_round_summary = None
         history = [{"type": "start_kyoku"}]
@@ -77,9 +78,9 @@ class DecisionGradeTests(unittest.TestCase):
         note = dict(puzzle_id="live:test", other=first, pick=picked)
         session._round_eval = dict(feedback=note, feedback_history=history)
         self.assertEqual(session.live_public_inputs("live:test", 500, 1),
-                         (history, 2, [first, picked]))
+                         (history, 2, [first, picked], "4p-red-east"))
         self.assertEqual(session.live_public_inputs("live:test", 500, None, 20),
-                         (history, 2, [first, picked]))
+                         (history, 2, [first, picked], "4p-red-east"))
         for args in (("live:test", 500, None, 0), ("live:test", 80, 1), ("live:test", 500, 0), ("live:old", 500, 1)):
             with self.assertRaises(ValueError):
                 session.live_public_inputs(*args)
@@ -103,6 +104,7 @@ class DecisionGradeTests(unittest.TestCase):
             with self.subTest(event=event):
                 session = GameSession.__new__(GameSession)
                 session.lock = Lock()
+                session.game_mode = "4p-red-half"
                 session.human_seat = 0
                 session.model = SimpleNamespace(tag="satori-3.0")
                 session.names = ["A", "B", "C", "D"]
@@ -140,7 +142,7 @@ class DecisionGradeTests(unittest.TestCase):
                 self.assertEqual(final, dict(feedback, puzzle_id=puzzle_id, summary_label="本局末次决策 · 第6巡"))
                 actions = [pick, first] if agreed else [first, pick]
                 self.assertEqual(session.live_public_inputs(puzzle_id, 500, actions[1]["action_idx"]),
-                                 (history, 0, actions))
+                                 (history, 0, actions, "4p-red-half"))
                 with self.assertRaises(ValueError):
                     session.live_public_inputs(puzzle_id, 80, None)
                 with self.assertRaises(ValueError):

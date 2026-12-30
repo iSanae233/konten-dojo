@@ -114,7 +114,7 @@ class FlatPolicy:
 class ActorTests(unittest.TestCase):
     def setUp(self):
         from contextlib import nullcontext
-        def lane(model, cancelled=None, existing=None, *, large=False):
+        def lane(model, cancelled=None, existing=None, *, large=False, east_only=False):
             return nullcontext(existing or model)
         for target in ("public_rollout.actor_lane", "intent_analyzer.actor_lane"):
             self.enterContext(patch("backend.analysis." + target, lane))
@@ -425,7 +425,8 @@ class PublicWorldTests(unittest.TestCase):
         bank.lock=threading.Lock()
         bank._job_metas={"id":dict(env_snap=object(),board={"hidden_hands":[1]},pov_seat=s,
             kyoku_events=poison(ev,s),ranked=opts,all_legal=opts)}
-        h,seat,actions=bank.public_inputs("id")
+        h,seat,actions,mode=bank.public_inputs("id")
+        self.assertEqual(mode, "4p-red-half")
         self.assertEqual(h,ev)
         self.assertEqual([o["action_idx"] for o in actions], [0,1])
         self.assertEqual(set(actions[0]), {"action_idx","action_id","native_mjai","mjai_type","pai","consumed",
@@ -458,15 +459,17 @@ class PublicJobs(ActorTests):
     def test_500_cold_pairs_share_one_192_lane(self):
         history, seat, options = self.inputs
         lane = SimpleNamespace(size=192)
-        run = PublicRun(history, seat, 500, self.bank.model)
+        run = PublicRun(history, seat, 500, self.bank.model, game_mode="4p-red-east")
         batches = []
 
         def sample(position, stop, seed, model, *, start_idx, scheduler, **kw):
+            self.assertTrue(position.east_only)
             self.assertIs(scheduler, lane)
             n = stop - start_idx
             return list(range(start_idx, stop)), dict(attempts=n, accepted=n, selected=n, sites=0)
 
         def analyze(pov, board, moves, **kw):
+            self.assertEqual(board["game_mode"], "4p-red-east")
             self.assertIs(kw["scheduler"], lane)
             self.assertEqual(moves, options[:2])
             worlds = kw["public_worlds"]
@@ -484,7 +487,10 @@ class PublicJobs(ActorTests):
         with patch("backend.analysis.public_rollout.sample_worlds", sample), \
                 patch("backend.analysis.public_rollout.analyze_puzzle_options", analyze), \
                 patch("backend.analysis.public_rollout._report", return_value={"comparison": {}}):
-            result = run._compute(*options[:2], None, lane)
+            from contextlib import nullcontext
+            with patch("backend.analysis.public_rollout.actor_lane", return_value=nullcontext(lane)) as lease:
+                result = run.compute(*options[:2], None)
+                lease.assert_called_once_with(self.bank.model, None, large=True, east_only=True)
         self.assertEqual(batches, [24]*20 + [20])
         self.assertEqual(run.diagnostics["selected"], 500)
         self.assertEqual(result["data"][str(options[1]["action_idx"])]["paired_n"], 500)
