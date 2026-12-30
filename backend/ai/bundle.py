@@ -91,6 +91,10 @@ def _loader(root, sources):
                 filename = child + ".py"
                 module = _source_module(name + "." + child, root / filename, sources[filename])
                 setattr(package, child, module)
+            if sys.platform == "darwin":
+                from .macos import library_path
+                # Only redirect the native factory. The pinned bundle still supplies all model data.
+                package._assets.MikiriLibrary = lambda _: package.mikiri_runtime.MikiriLibrary(library_path())
             exec(compile(sources["engine.py"], str(root / "engine.py"), "exec"), package.__dict__)
         except BaseException:
             for child in children:

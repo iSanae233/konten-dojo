@@ -4,6 +4,7 @@ from contextlib import AbstractContextManager
 import json
 import math
 import random
+import sys
 from threading import RLock
 from weakref import WeakSet
 
@@ -120,7 +121,8 @@ class SatoriModel(AbstractContextManager):
         self._east_engine = engine_for_mode(self.engine, True)
         self.bot, self.device = self.engine.bot, self.engine.device
         self.is_cuda = self.device == "cuda"
-        self.device_label = "CUDA BF16" if self.is_cuda else "CPU DLL"
+        cpu_label = "CPU Accelerate" if sys.platform == "darwin" else "CPU DLL"
+        self.device_label = "CUDA BF16" if self.is_cuda else cpu_label
         workers = encode_workers()
         self.hw_profile = {"batch_rounds": 24 if self.is_cuda else 8,
                            "rollout_chunk_cap": 24 if self.is_cuda else 4,

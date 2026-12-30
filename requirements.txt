@@ -4,3 +4,4 @@ riichienv>=0.4.12
 fastapi>=0.115.0
 uvicorn>=0.30.0
 pydantic>=2.0.0
+cmake>=3.16; sys_platform == "darwin" and platform_machine == "arm64"

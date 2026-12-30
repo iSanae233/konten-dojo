@@ -1,0 +1,55 @@
+name: macOS Apple Silicon
+
+on:
+  push:
+    branches-ignore: [traffic-data]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m pip check
+      - name: Build and verify Mikiri
+        run: |
+          test -x 启动魂天道场.command
+          bash -n 启动魂天道场.command
+          .venv/bin/python -m backend.ai.macos
+          mkdir native
+          cp .venv/mikiri/*/{libmikiri_c.dylib,mikiri.json,SHA256SUMS} models/satori-3.0/MIKIRI-LICENSE.txt native/
+          cd native
+          shasum -a 256 -c SHA256SUMS
+          lipo -verify_arch arm64 libmikiri_c.dylib
+          otool -L libmikiri_c.dylib | grep Accelerate.framework
+      - name: Test the official Satori bundle on CPU
+        env:
+          DOJO_MODEL_TEST: "1"
+        run: |
+          .venv/bin/python auto_update.py --weights-only
+          .venv/bin/python -m unittest discover -s tests -p test_distribution.py -v
+          .venv/bin/python -m unittest discover -s tests -p test_migration.py -v
+          .venv/bin/python -m unittest discover -s tests -p test_macos.py -v
+          .venv/bin/python -m unittest discover -s tests -p test_satori3_adapter.py -v
+          .venv/bin/python -m unittest discover -s tests -p test_satori3_backend_e2e.py -v \
+            -k test_joint_live_undo -k test_replay_puzzle -k test_four_seat_hanchan
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mikiri-macos-arm64
+          path: native/
+          if-no-files-found: error

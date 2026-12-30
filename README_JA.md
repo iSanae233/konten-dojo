@@ -12,6 +12,21 @@
 
 > **v5.4.1**　東風戦が半荘として評価される問題を全経路で修正し、対局・牌譜検討・何切る変換・500 局推演・オーラス解説まで東風ルールに対応しました。
 
+## macOS でのインストールと起動（Apple Silicon）
+
+arm64 版 Python 3.12 と Xcode Command Line Tools（未導入の場合は `xcode-select --install`）を用意し、ターミナルで実行します。
+
+```bash
+git clone https://github.com/iqichen/konten-dojo.git
+cd konten-dojo
+python3.12 -m venv .venv
+./启动魂天道场.command
+```
+
+初回起動時に依存パッケージをインストールし、公式モデルと [Mikiri のソース](https://github.com/nanomena/mikiri) を検証してから CMake でビルドします。次回からは `启动魂天道场.command` をダブルクリックできます。雀魂助手は下記のステップ 3 を参照してください。
+
+CPU と Apple Accelerate を使用します。Intel Mac、Rosetta、MPS は対象外です。公式パッケージの Windows DLL も検証しますが、Mac では `.venv/mikiri/` 内の動的ライブラリと `mikiri.json` を使用します。
+
 ## Windows でのインストールと起動
 
 ### ステップ 1　必要なソフトを準備する

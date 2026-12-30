@@ -16,6 +16,21 @@
 
 > **v5.4.1**　全链路修复东风场（东风战）被按半庄评估的问题，打通全局、牌谱复盘、转何切、500 盘推演与终局教学。
 
+## 安装与启动（macOS · Apple Silicon）
+
+使用原生 arm64 Python 3.12 和 Xcode Command Line Tools（未安装时先运行 `xcode-select --install`）。在终端执行：
+
+```bash
+git clone https://github.com/iqichen/konten-dojo.git
+cd konten-dojo
+python3.12 -m venv .venv
+./启动魂天道场.command
+```
+
+首次启动会同步依赖、校验官方模型包，并下载校验 [Mikiri 源码](https://github.com/nanomena/mikiri) 后用 CMake 编译。以后可双击 `启动魂天道场.command`。雀魂助手按下方第三步安装。
+
+推理使用 CPU 和 Apple Accelerate，暂不支持 Intel Mac、Rosetta 或 MPS。官方模型包中的 Windows DLL 仍参与校验。Mac 使用单独构建在 `.venv/mikiri/` 下的动态库和 `mikiri.json`，缺失或校验失败时会重新构建。
+
 ## 安装与启动（Windows）
 
 ### 第一步　安装前置环境
