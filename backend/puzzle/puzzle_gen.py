@@ -25,6 +25,7 @@ from backend.engine.board_utils import (
     placement_topic,
     reconstruct_kyoku_state,
     replay_env_to_steps,
+    round_key,
     rotate_kyoku_state,
 )
 from backend.analysis.intent_analyzer import compute_discard_ukeire, count_visible_tiles
@@ -693,7 +694,7 @@ class PuzzleBank:
                 "obs_map": obs_map,
                 "turn_counts": [TurnCounter() for _ in range(4)],
                 "cursor": 0, "pending": {}, "rngs": [Random(seed*4+p) for p in range(4)],
-                "init_round_key": (int(env.round_wind), int(env.kyoku_idx), int(env.honba)),
+                "init_round_key": round_key(env),
                 "replay_steps": [],
                 "done": False,
             })
@@ -817,6 +818,7 @@ class PuzzleBank:
                             "board": board, "valid_cands": copy_payload(all_cands),
                             "env_snap": env.clone(), "kyoku_events": kyoku_slice, "pov_seat": p,
                             "replay": {
+                                "phase": "live",
                                 "seed": r["seed"], "game_mode": game_mode,
                                 "difficulties": ["saint", "saint", "saint"],
                                 "pov_seat": p, "init_state": r["init_state"],
@@ -853,10 +855,6 @@ class PuzzleBank:
                     r["replay_steps"].append({str(p): find_legal_idx(r["obs_map"][p], act)
                                               for p, act in acts.items()})
                 list(self.model._encode_pool.map(step_table, steps))
-                for r, _ in steps:
-                    env = r["env"]
-                    r["done"] = (env.done() or bool(env.needs_initialize_next_round)
-                                 or (env.round_wind, env.kyoku_idx, env.honba) != r["init_round_key"])
 
         if len(collected) > self.POOL_CAP:
             # Give late target turns the same chance as early ones. Keep a
@@ -1362,13 +1360,19 @@ class PuzzleBank:
         must_include_idx: Optional[int] = None,
         must_include_label: Optional[str] = None,
         must_include_id: Optional[int] = None,
+        phase: Optional[str] = None,
+        auto_riichi_tsumogiri: bool = True,
     ) -> dict:
         """Convert a replay snapshot into a static puzzle."""
+        if phase not in (None, "live"):
+            raise ValueError("结算局面无法转为何切，请点击继续后再试")
         pov = int(pov_seat) % 4
         env, obs_map, states, kyoku_start = replay_env_to_steps(
-            seed, game_mode, steps, encode_seat=pov, init_state=init_state
+            seed, game_mode, steps, encode_seat=pov, init_state=init_state, allow_next_round=phase == "live"
         )
-        if env.done() or pov not in obs_map:
+        if env.done():
+            raise ValueError("终局无法转为何切")
+        if pov not in obs_map:
             raise ValueError("当前非操作回合，无法转为何切")
 
         kyoku_slice = list(env.mjai_log[kyoku_start:])
@@ -1388,6 +1392,7 @@ class PuzzleBank:
         sh_pov, waits = compute_hand_shanten_waits(list(env.hands[pov]), states[pov])
 
         replay_info = {
+            "phase": "live", "auto_riichi_tsumogiri": auto_riichi_tsumogiri,
             "seed": int(seed),
             "game_mode": game_mode,
             "difficulties": difficulties or ["saint", "saint", "saint"],

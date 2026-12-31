@@ -1,6 +1,7 @@
 """One shared actor lane per simulation job. Table indices never move mid-hand."""
 from contextlib import contextmanager
 
+from backend.engine.board_utils import round_ended
 from backend.ai.satori_actions import play_action
 from backend.ai.satori_batch import GPU_ROLLOUT_SLOT, _RolloutSlot
 from backend.ai.satori_engine import RolloutScheduler, _choose
@@ -95,6 +96,7 @@ def table_actions(game, menus, index, difficulty, forced=None):
 def step_table(item):
     game, actions = item
     game["obs_map"] = game["env"].step(actions)
+    game["done"] = round_ended(game["env"], game["init_round_key"])
 
 
 def option_key(option):

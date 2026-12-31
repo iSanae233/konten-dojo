@@ -34,7 +34,9 @@ class RoundMetadataTests(unittest.TestCase):
 
     def test_draw_labels(self):
         for reason, expected in (("kyushu_kyuhai", "九种九牌"), ("sufuurenta", "四风连打"),
-                                 ("suucha_riichi", "四家立直"), ("exhaustive_draw", "流局"),
+                                 ("suucha_riichi", "四家立直"), ("suukansanra", "四杠散了"),
+                                 ("sanchaho", "三家和了"), ("sanchahou", "三家和了"),
+                                 ("nagashimangan", "流局满贯"), ("nagashi_mangan", "流局满贯"), ("exhaustive_draw", "流局"),
                                  (None, "流局")):
             self.assertEqual(draw_label(dict(reason=reason)), expected)
 
@@ -75,6 +77,8 @@ class SettlementTests(unittest.TestCase):
         out = settlement_details(env, event, [event], snap, [], None, 0, 1)
         self.assertEqual((out["limit_name"], out["base_points"]), ("满贯", 8000))
         self.assertEqual(sum(y["han"] for y in out["yaku"]), 5)
+        env = SimpleNamespace(win_results={1: result})
+        self.assertEqual(settlement_details(env, event, [event], snap, [], None, 0, 1), out)
         out = settlement_details(None, event, [event], snap, [], None, 0, 1)
         self.assertEqual([y["name"] for y in out["yaku"]], ["立直", "平和"])
 

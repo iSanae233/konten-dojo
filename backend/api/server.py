@@ -192,9 +192,9 @@ def _replace_session(sess, state, req=None):
         return state
 
 
-def _resume(sess, steps):
+def _resume(sess, steps, phase=None):
     try:
-        return sess.replay_from_steps(steps)
+        return sess.replay_from_steps(steps, phase=phase)
     except BaseException:
         sess.close()
         raise
@@ -384,19 +384,23 @@ def api_import_game(req: ImportGameReq):
         human_seat=req.pov_seat,
         init_state=req.init_state, defer_sync=True,
     )
-    state = _resume(sess, req.steps)
+    state = _resume(sess, req.steps, req.phase)
     return _replace_session(sess, state, req)
 
 
 @app.post("/api/import_as_puzzle")
 @_foreground
 def api_import_as_puzzle(req: ImportGameReq):
+    if req.phase not in (None, "live"):
+        raise HTTPException(status_code=400, detail="结算局面无法转为何切，请点击继续后再试")
     try:
         return get_puzzle_bank().build_puzzle_from_replay(
             seed=req.seed,
             game_mode=req.game_mode,
             pov_seat=req.pov_seat,
             steps=req.steps,
+            phase=req.phase,
+            auto_riichi_tsumogiri=req.auto_riichi_tsumogiri,
             difficulties=_normalize_diffs(req.difficulties),
             max_choices=req.max_choices,
             init_state=req.init_state,

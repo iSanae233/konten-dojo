@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/logo.svg" width="54" alt="魂天道场" />
-  <h1>魂天道场 (Konten Dojo) <code>v5.4.2</code></h1>
+  <h1>魂天道场 (Konten Dojo) <code>v5.4.3</code></h1>
   <p>本地日麻决策训练、1v3 人机对弈与雀魂 / 天凤赛后复盘工作台（基于 Satori 3.1）</p>
   <p>
     <strong>简体中文</strong> ·
@@ -14,7 +14,7 @@
 
 魂天道场包含 **本地 AI 道场** 与 **魂天道场·雀魂助手 v5.2.1**，支持 **Windows** 与 **macOS（Apple Silicon）**，按下面 3 步就能一起用上练牌与赛后复盘。
 
-> **v5.4.2 · Satori 3.1**：新增 Apple Silicon（M1–M4）原生支持，**免装 PyTorch、CMake 和 Xcode**；Windows 与 macOS 同步升级 Mikiri `c1d6fb4f` 引擎并上线纯策略快路径（实测 CUDA 500 盘推演快 **1.64×**、单局快 **1.78×**、CPU 快 **1.22×**）。Windows 老用户保留 `models/satori-3.0/` 即可自动复用 49.1 MiB 旧权重，无需重下。
+> **v5.4.3**：统一收口局末结算边界，彻底修复结算页展示、导出 JSON、手动存档及刷新时混入下一局暗牌、巡目和听牌的问题（[#10](https://github.com/iqichen/konten-dojo/issues/10)）；同步修复 500 盘模拟流局听牌统计误读下一局、结算页「转何切」误入下一局起手、继续后导出缺少阶段标记（新增 `replay.phase`）及三家和了 / 流局满贯名称映射。
 
 ## 快速安装与启动
 
@@ -106,6 +106,7 @@ python3.12 -m venv .venv
 
 ## 版本更新记录
 
+- **v5.4.3**　统一局末结算边界（不变量：已发布帧不读取下一局实时状态），修复 [#10](https://github.com/iqichen/konten-dojo/issues/10) 及同类隐患：结算页（荣和、双/三响、自摸、流局、连庄/换庄）的暗牌、巡目、向听、听牌、振听与 `ron_tiles` 统一取自本局快照（覆盖河底见逃 PASS 振听）；修复 500 盘模拟流局后读取下一局手牌判听的问题；`replay` 新增 `phase`（`live` / `round_end` / `game_over`）与 `auto_riichi_tsumogiri`，前后端阻止结算局面转何切，导出附带精简结算摘要 `round_result` 与 `reach_offsets`；补齐三家和了 / 流局满贯原因映射。
 - **v5.4.2**　升级至 **Satori 3.1** 并新增 **macOS（Apple Silicon）原生支持**：采用维护者预编译的 `libmikiri_c.dylib`（CPU Accelerate），Mac 用户免装 Xcode、CMake 和 PyTorch，无需本地编译。Windows 与 macOS 同步切换至 Mikiri `c1d6fb4f` 引擎并接入纯策略 `outcome=False` 快路径（实测 CUDA 单局 **1.78×**、500 盘推演 **1.64×**、CPU **1.22×**），Windows 老用户自动复用 `models/satori-3.0/` 的 49.1 MiB 同哈希权重免重下。同步重构新手安装教程（Windows / macOS 分栏直达）。
 - **v5.4.1**　修复 Satori 3.0 将东风场按半庄编码评估的问题：全链路透传 `east_only` 局制至实时对局、悔棋恢复、雀魂/天凤牌谱复盘与补算、错题转何切及 500 盘推演，隔离东风/半庄会话池防串台；同步修正东风场东四 All Last 与西入/延长局教学判定、局制识别和存档元信息保留。
 - **v5.4**　修复庄家首摸、赤五与杠后回放中的记录偏差。存档、星标和标签一次写入索引，删除失败会提示。修复切题和开局时旧请求覆盖新状态的问题，推演意外中断后可继续下一项。改进旧版 PyTorch 的 CPU 回退和 Windows 启动修复。雀魂助手 v5.2 修复切换牌局时的响应乱序、下载超时和缓存过期后的重复请求。

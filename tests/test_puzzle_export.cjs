@@ -36,6 +36,39 @@ function fixture(name) {
 }
 const example = fixture("paired-eight");
 
+test("play exports a compact settlement and restores only the replay instructions", async () => {
+  const {ui,run,base,summary} = playScene();
+  const replay = {seed:182641880,steps:[{"0":0}],phase:"round_end",auto_riichi_tsumogiri:false,game_mode:"4p-red-half"};
+  const reach_offsets = [[6,5,5,5],null,null,null];
+  const winner = {actor:0,target:1,win_tile:"8m",han:1,fu:40};
+  ui.frame = {...base,turn:8,shanten:0,waits:["8m"],replay,reach_offsets,
+    pending_round_summary:{...summary,all_hands:[["E"]],ratings:{},winners:[{...winner,hand:["E"]}]}};
+  run("gState=frame");
+  const {payload,filename} = ui.buildCurrentExportPayload();
+  assert.match(filename,/第8巡/);
+  assert.deepEqual(copy(payload.round.reach_offsets),reach_offsets);
+  assert.deepEqual([payload.round.turn,payload.self.shanten,...payload.self.waits],[8,0,"8m"]);
+  assert.deepEqual(copy(payload.round_result),{...summary,winners:[winner]});
+  const messages = [];
+  ui.showToast = msg => messages.push(msg);
+  for (const phase of ["round_end","game_over","live"]) {
+    ui.frame.replay = {...replay,phase};
+    if (phase !== "round_end") ui.frame.pending_round_summary = null;
+    ui.frame.game_over = phase === "game_over" ? {standings:[{seat:0,rank:1,score:38000,avg_play:90}]} : null;
+    const data = copy(ui.buildCurrentExportPayload().payload);
+    assert.deepEqual(data.replay,ui.frame.replay);
+    if (phase === "game_over") assert.deepEqual(data.round_result,
+      {game_over:true,standings:[{seat:0,rank:1,score:38000}]});
+    if (phase === "live") assert.equal(data.round_result,undefined);
+    ui.loadReplayIntoPlay = async value => assert.deepEqual(copy(value),ui.frame.replay);
+    await ui.applyImportedJson({...data,round_result:{scores:[0]}}, "play");
+    if (phase !== "live") await ui.convertPlayToPuzzle();
+  }
+  assert.equal(messages.length,2);
+  assert.ok(messages.every(m => m.includes("无法转为何切")));
+  assert.equal(run("activeTab"),"play");
+});
+
 function playScene() {
   const {ui,run} = session();
   const nodes = {}, seals = [], timers = [], hits = [], cards = [];
@@ -262,7 +295,7 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   let state = "error";
   ui.fetch = async (url, options) => {
     if (url === "/api/health") return {ok:true, json:async () => ({
-      version:"5.4.2", model_display_name:"Satori 3.1", update_status:{state:"update_available"},
+      version:"5.4.3", model_display_name:"Satori 3.1", update_status:{state:"update_available"},
     })};
     assert.equal(url, "/api/check_update");
     assert.equal(options.method, "POST");
@@ -277,12 +310,12 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   nodes.brandVer.onclick();
   assert.equal(nodes.updatePanel.hidden, false);
   assert.equal(nodes.updatePanel.style.left, "332px");
-  assert.equal(nodes.updateVersion.textContent, "v5.4.2 · Satori 3.1");
+  assert.equal(nodes.updateVersion.textContent, "v5.4.3 · Satori 3.1");
   await nodes.checkUpdate.onclick();
   assert.equal(nodes.brandVer.dataset.state, "error");
-  assert.equal(nodes.brandVer.textContent, "v5.4.2");
+  assert.equal(nodes.brandVer.textContent, "v5.4.3");
   await nodes.copyDiagnostics.onclick();
-  assert.equal(copied, "v5.4.2 · Satori 3.1\nerror\n检查结果\nGit timeout");
+  assert.equal(copied, "v5.4.3 · Satori 3.1\nerror\n检查结果\nGit timeout");
   assert.equal(toast, "诊断信息已复制");
   state = "up_to_date";
   await nodes.checkUpdate.onclick();
@@ -418,25 +451,25 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 5.4.2 and userscript 5.2.1 share the Satori model", () => {
+test("dojo 5.4.3 and userscript 5.2.1 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v5.4.2 · Satori 3.1"));
-  assert.match(page, /id="brandVer"[^>]*>v5\.4\.2<\/span>/);
+  assert.ok(page.includes("魂天道场 v5.4.3 · Satori 3.1"));
+  assert.match(page, /id="brandVer"[^>]*>v5\.4\.3<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
-    assert.match(plugin, /@description.*魂天道场 5\.4\.2，/);
+    assert.match(plugin, /@description.*魂天道场 5\.4\.3，/);
     assert.match(plugin, /@version\s+5\.2\.1\s*$/m);
     assert.ok(plugin.includes("const VERSION = '5.2.1'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=5.4.2"));
+  assert.ok(assets.includes("js/table.js?v=5.4.3"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=5.4.2", file);
+    assert.equal(query, "v=5.4.3", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });

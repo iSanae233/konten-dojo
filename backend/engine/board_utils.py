@@ -3,13 +3,21 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 import riichienv
-from backend.analysis.intent_analyzer import compute_discard_ukeire
 
 from backend.ai.satori_engine import TILE_NAMES_37, mjai_to_deaka, tile136_to_mjai
 from backend.ai.satori_state import TurnCounter, seat_rules
 
 WIND_CN = ["东", "南", "西", "北"]
 BAKAZE_MAP = {"E": "东", "S": "南", "W": "西", "N": "北"}
+
+
+def round_key(env):
+    return env.round_wind, env.kyoku_idx, env.honba
+
+
+def round_ended(env, before):
+    """A step can finish the match, pause, or already deal the next hand."""
+    return env.done() or env.needs_initialize_next_round or round_key(env) != before
 
 
 def find_last_kyoku_start(mjai_log: List[dict]) -> int:
@@ -84,6 +92,8 @@ def no_yaku_waits(board, waits, discard=None):
 
 def discard_maps(board, legal, visible, current_shanten, state):
     """Share one shape calculation per tile kind between live ukeire and previews."""
+    from backend.analysis.intent_analyzer import compute_discard_ukeire
+
     if not legal:
         return {}, {}
     ukeire, previews = {}, {}
@@ -191,12 +201,41 @@ def compute_ron_tiles(env_snap: riichienv.RiichiEnv, pov_seat: int) -> List[str]
         return []
 
 
-def rule_snapshot(env, seat):
+def rule_snapshot(env, seat, events=None):
     """Read rules directly when only a final replay position needs evaluation."""
     waits, furiten = seat_rules(env, seat)
+    if events is None:
+        log = env.mjai_log
+        events = log[find_last_kyoku_start(log):]
+    return _rules(events, seat, waits, furiten)
+
+
+def settled_rules(events, snap, seat, hand):
+    # On a winning draw, river furiten belongs to the pre-draw waits.
+    drawn = snap["last_drawn"][seat]
+    if drawn and len(hand) % 3 == 2:
+        closed = list(snap["hands"][seat])
+        closed.remove(drawn)
+        hand = hand_to_136(closed)
+    kinds = set()
+    if len(hand) % 3 == 1:
+        melds = []
+        used = [0] * 34
+        for tile in hand:
+            used[tile // 4] += 1
+        for m in snap["melds"][seat]:
+            tiles = sorted(hand_to_136(m["tiles"], used))
+            melds.append(riichienv.Meld(getattr(riichienv.MeldType, m["type"].capitalize()),
+                                         tiles, m["type"] != "ankan"))
+        kinds = set(riichienv.HandEvaluator(hand, melds).get_waits())
+    furiten = snap["missed_ron"] or any(
+        _T34_FROM_DEAKA[mjai_to_deaka(d["pai"])] in kinds for d in snap["discards"][seat])
+    return _rules(events, seat, tuple(i in kinds for i in range(34)), furiten)
+
+
+def _rules(events, seat, waits, furiten):
     counter = TurnCounter()
-    log = env.mjai_log
-    for event in log[find_last_kyoku_start(log):]:
+    for event in events:
         if event.get("actor") == seat:
             counter.advance(event["type"])
     return SimpleNamespace(waits=waits, at_furiten=furiten, at_turn=counter.turn)
@@ -212,6 +251,7 @@ def replay_env_to_steps(
     steps: List[Dict[str, int]],
     encode_seat: Optional[int] = None,
     init_state: Optional[dict] = None,
+    *, allow_next_round=True,
 ) -> Tuple[riichienv.RiichiEnv, dict, List[Any], int]:
     """Deterministically recreate a RiichiEnv + rule snapshots at the exact step."""
     mode = game_mode if game_mode in ("4p-red-half", "4p-red-east") else "4p-red-half"
@@ -229,7 +269,12 @@ def replay_env_to_steps(
             if act_idx < 0 or act_idx >= len(la):
                 raise ValueError(f"回放步骤 {idx_s} 动作序号 {act_idx} 越界")
             actions[p] = la[act_idx]
+        last = idx_s == len(steps) - 1
+        if last:
+            before = round_key(env)
         obs_map = env.step(actions)
+        if last and not allow_next_round and round_ended(env, before):
+            raise ValueError("结算局面无法转为何切，请点击继续后再试")
     states = [rule_snapshot(env, p) if encode_seat in (None, p) else None for p in range(4)]
 
     return env, obs_map, states, find_last_kyoku_start(env.mjai_log)
@@ -496,8 +541,9 @@ def luck_tag_for(sc: int) -> str:
 _T34_FROM_DEAKA: Dict[str, int] = {TILE_NAMES_37[i]: i for i in range(34)}
 
 
-def hand_to_136(hand_mjai: List[str]) -> List[int]:
-    used = [0] * 34
+def hand_to_136(hand_mjai: List[str], used=None) -> List[int]:
+    if used is None:
+        used = [0] * 34
     out: List[int] = []
     for p in hand_mjai:
         t34 = _T34_FROM_DEAKA.get(mjai_to_deaka(p))

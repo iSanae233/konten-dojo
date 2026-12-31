@@ -10,7 +10,7 @@ _GAME_FIELDS = (
     "game_mode", "_step_id", "_synced_step", "mjai_cursor", "kyoku_start_idx", "_bot_reach",
     "_human_eval_cache", "_table_danger", "human_stats", "_round_flags", "_round_eval",
     "_human_match_eval", "_match_eval", "pending_round_summary", "_pending_feedback_history",
-    "_pending_round_end_idx", "_pending_next_kyoku_idx",
+    "_missed_ron", "_pending_round_end_idx", "_pending_next_kyoku_idx",
 )
 _PLAYER_FIELDS = ("_hand", "_pending", "_pending_seq", "event_count", "last_decision",
                   "_started", "_last_seq")

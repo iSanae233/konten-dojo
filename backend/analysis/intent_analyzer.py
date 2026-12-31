@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import riichienv
 
+from backend.engine.board_utils import round_key
 from backend.analysis.rollout_driver import (
     actor_lane, advance_tables, forced_choice, option_key, table_actions, step_table,
 )
@@ -318,12 +319,20 @@ def _parts(counts, units):
 
 
 def _track_tenpai(game, action, seat):
-    """Keep a lower bound between hand changes, stop at the first ready hand."""
+    """Keep the final hand current even after recording the first tenpai route."""
     kind = action.action_type
+    obs = game["obs_map"][seat]
+    if kind == riichienv.ActionType.PASS and game.get("final_hand"):
+        return
+    hand = list(obs.hand)
+    if kind == riichienv.ActionType.DISCARD:
+        hand.remove(action.tile)
+    game["final_hand"] = hand, list(game["env"].melds[seat])
+    if game.get("tenpai_hand"):
+        return
     if kind == riichienv.ActionType.RIICHI:
         game["declared"] = True
     elif kind == riichienv.ActionType.DISCARD:
-        obs = game["obs_map"][seat]
         distance = game["distance"]
         if distance is not None and not game["declared"]:
             if action.tile == obs.drawn_tile:
@@ -332,11 +341,9 @@ def _track_tenpai(game, action, seat):
             if distance > 1:
                 game["distance"] -= 1
                 return
-        hand = list(obs.hand)
-        hand.remove(action.tile)
         game["distance"] = 0 if game["declared"] else riichienv.calculate_shanten(hand)
         if game["distance"] == 0:
-            game["tenpai_hand"] = (hand, list(game["env"].melds[seat]))
+            game["tenpai_hand"] = game["final_hand"]
     elif kind != riichienv.ActionType.PASS:
         # Calls and kans invalidate the bound.
         game["distance"] = None
@@ -586,7 +593,7 @@ def analyze_puzzle_options(
                 # Reusable public samples still need an independent last branch.
                 det_env = source if consume_worlds else source.clone()
                 world_log_len = len(det_env.mjai_log)
-                world_round_key = (int(det_env.round_wind), int(det_env.kyoku_idx), int(det_env.honba))
+                world_round_key = round_key(det_env)
                 scores = det_env.scores()
                 world_init_score = int(scores[pov_seat])
                 ahead = sum(v > world_init_score for v in scores)
@@ -645,34 +652,23 @@ def analyze_puzzle_options(
                     acts = table_actions(g, menus, i, difficulty,
                                          {pov_seat: g["forced"]} if tick == 0 else None)
                     pov_act = acts.get(pov_seat)
-                    pov_winning = (
-                        pov_act is not None
-                        and pov_act.action_type in (riichienv.ActionType.TSUMO, riichienv.ActionType.RON)
-                    )
                     g["win_snapshot"] = None
-                    if pov_winning:
-                        g["win_snapshot"] = (list(env.hands[pov_seat]), list(env.melds[pov_seat]),
-                                             list(env.dora_indicators), bool(env.riichi_declared[pov_seat]),
-                                             int(env.oya), int(env.round_wind), env.last_discard, env.drawn_tile)
-                    if pov_act is not None and not g["tenpai_hand"]:
+                    if pov_act is not None:
                         _track_tenpai(g, pov_act, pov_seat)
+                        if pov_act.action_type in (riichienv.ActionType.TSUMO, riichienv.ActionType.RON):
+                            g["win_snapshot"] = (*g["final_hand"], list(env.dora_indicators),
+                                                 bool(env.riichi_declared[pov_seat]), int(env.oya),
+                                                 int(env.round_wind), env.last_discard, env.drawn_tile)
                     steps.append((g, acts))
                 list(model._encode_pool.map(step_table, steps))
                 for g, _ in steps:
+                    if not g["done"]:
+                        continue
                     env = g["env"]
                     pov_winning = g["win_snapshot"] is not None
                     if pov_winning:
                         (pre_hand, pre_melds, pre_dora, pre_riichi, pre_oya, pre_round_wind,
                          pre_last_tile, pre_drawn) = g["win_snapshot"]
-                    round_ended = (
-                        env.done()
-                        or bool(env.needs_initialize_next_round)
-                        or (int(env.round_wind), int(env.kyoku_idx), int(env.honba)) != g["init_round_key"]
-                    )
-                    if not round_ended:
-                        continue
-
-                    g["done"] = True
                     st = stats[g["opt_idx"]]
                     new_evs = env.mjai_log[g["init_log_len"]:]
                     pov_riichi = g["init_riichi"]
@@ -743,10 +739,11 @@ def analyze_puzzle_options(
                     if not pov_won:
                         snapshot = g["tenpai_hand"]
                         if draw or g["distance"] is None:
-                            hand = list(env.hands[pov_seat])
-                            ready = len(hand) % 3 == 1 and (pov_riichi or riichienv.calculate_shanten(hand) == 0)
+                            hand, melds = g["final_hand"]
+                            ready = len(hand) + 3 * len(melds) == 13 and (
+                                pov_riichi or riichienv.calculate_shanten(hand) == 0)
                             if ready and not snapshot:
-                                snapshot = (hand, list(env.melds[pov_seat]))
+                                snapshot = g["final_hand"]
                             counts["draw_ready"] += draw and ready
                         if pov_riichi or snapshot:
                             counts["tenpai_only"] += 1

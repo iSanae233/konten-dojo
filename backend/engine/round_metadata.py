@@ -65,6 +65,7 @@ def draw_label(event):
         "sufuurenta": "四风连打", "suufon_renda": "四风连打", "sufon_renda": "四风连打", "kaze4": "四风连打",
         "suucha_riichi": "四家立直", "reach4": "四家立直",
         "suukansanra": "四杠散了", "suukan_sanra": "四杠散了", "kan4": "四杠散了",
+        "sanchaho": "三家和了", "nagashimangan": "流局满贯",
         "sanchahou": "三家和了", "ron3": "三家和了", "nagashi_mangan": "流局满贯",
     }.get(event.get("reason"), "流局")
 
@@ -189,8 +190,12 @@ def settlement_details(env, event, events, snap, hand, tile, index, count):
     ura_tiles = [dora_from_marker(m) for m in ura]
     robbed = _chankan(event, events)
     result = None
-    for key in ("agari_results", "last_agari_results"):
-        result = _seat_result(getattr(env, key, None), actor, index, count)
+    for key in ("win_results", "agari_results", "last_agari_results"):
+        try:
+            data = getattr(env, key, None)
+        except (RuntimeError, ValueError, TypeError):
+            continue
+        result = _seat_result(data, actor, index, count)
         if result is not None:
             break
     ids = _ids(_get(result, "yaku")) or _ids(event.get("yaku") or event.get("yakus"))

@@ -152,6 +152,11 @@ async function convertPlayToPuzzle() {
     showToast("当前局面尚未就绪");
     return;
   }
+  if (gState.pending_round_summary || gState.game_over || (gState.replay.phase && gState.replay.phase !== "live")) {
+    showToast(gState.game_over || gState.replay.phase === "game_over"
+      ? "对局已结束，无法转为何切" : "结算局面无法转为何切，请点击继续后再试");
+    return;
+  }
   const built = buildCurrentExportPayload();
   if (!built || !built.payload) return;
   switchTab("puzzle", false);
@@ -402,6 +407,20 @@ function buildCurrentExportPayload() {
       hidden_hands: gState.hidden_hands,
       replay: gState.replay,
     });
+    const result = gState.pending_round_summary;
+    if (result) {
+      const {round_label, is_ryukyoku, draw_label, deltas, scores, game_over} = result;
+      payload.round_result = {
+        round_label, is_ryukyoku, draw_label, deltas, scores, game_over,
+        winners: (result.winners || []).map(({actor, target, is_tsumo, win_tile, han, fu, limit_name, yaku}) =>
+          ({actor, target, is_tsumo, win_tile, han, fu, limit_name, yaku})),
+      };
+    } else if (gState.game_over?.standings) {
+      payload.round_result = {
+        game_over: true,
+        standings: gState.game_over.standings.map(({seat, rank, score}) => ({seat, rank, score})),
+      };
+    }
     payload.satori_hint = gState.hint?.available && gState.hint.model_tag === SATORI_MODEL_TAG ? gState.hint.top : null;
     filename = `${tsFile}_${gState.round_label}_第${turnNum}巡_${gState.scores ? gState.scores[0] + "点" : "全局"}.json`;
   }
@@ -593,7 +612,7 @@ async function applyImportedJson(data, targetTab = null) {
     && new Set(rawOpts.map(o => legacy ? o.action_idx : actionKey(o))).size === rawOpts.length;
   const hasSteps = Array.isArray(data.replay?.steps) || (legacy && data.replay && !Object.hasOwn(data.replay, "steps"));
   const replay = data.replay?.seed == null || !hasSteps ? null : Object.fromEntries(
-    ["seed", "game_mode", "difficulties", "auto_riichi_tsumogiri", "pov_seat", "init_state", "steps",
+    ["seed", "game_mode", "phase", "difficulties", "auto_riichi_tsumogiri", "pov_seat", "init_state", "steps",
       "actual_idx", "actual_id", "actual_label"].filter(k => Object.hasOwn(data.replay, k)).map(k => [k, data.replay[k]]));
   if (replay) {
     replay.steps ??= [];

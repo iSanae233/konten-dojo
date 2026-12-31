@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from backend.ai.satori_state import TurnCounter
 from backend.engine.seat_history import public_history
 from backend.analysis.public_worlds import PublicPosition
+from backend.engine.board_utils import round_key
 from backend.analysis.rollout_driver import actor_lane, advance_tables, table_actions, step_table
 from backend.ai.satori_engine import (
     DIFFICULTY_PRESETS,
@@ -157,7 +158,7 @@ def run_paired_simulation(
                         raise ValueError(f"无法切出 {tile}")
                     games.append(dict(env=env, obs_map=env.get_observations(), pending={}, done=False,
                                       tile=tile, world=start+j, cursor=len(env.mjai_log), forced=move,
-                                      initial=env.scores()[pov], offset=len(env.mjai_log),
+                                      init_round_key=round_key(env), initial=env.scores()[pov], offset=len(env.mjai_log),
                                       rngs=[random.Random((5000+start+j)*4+p) for p in range(4)]))
             for tick in range(256):
                 if all(g["done"] for g in games):
@@ -170,10 +171,8 @@ def run_paired_simulation(
                 list(model._encode_pool.map(step_table, steps))
                 for g, _ in steps:
                     env = g["env"]
-                    if not (env.done() or env.needs_initialize_next_round or
-                            any(e["type"] == "end_kyoku" for e in env.mjai_log[-8:])):
+                    if not g["done"]:
                         continue
-                    g["done"] = True
                     events = env.mjai_log[g["offset"]:]
                     wins = [e for e in events if e["type"] == "hora"]
                     by_tile[g["tile"]][g["world"]] = (

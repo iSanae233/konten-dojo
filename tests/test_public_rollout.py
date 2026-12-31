@@ -123,6 +123,49 @@ class ActorTests(unittest.TestCase):
 
 
 class RolloutPolicyTests(ActorTests):
+    def test_500_draws_use_last_discard_not_first_tenpai_or_next_deal(self):
+        from backend.engine.board_utils import hand_to_136
+
+        ready = hand_to_136("1m 2m 3m 4m 5m 6m 7m 8m 9m 1s 1s 1s E".split())
+        unready = ready[1:] + [100]
+        model = FlatPolicy()
+        cut = dict(native_cut("C", drawn=True), shanten=0, ukeire=3, ukeire_kinds=1)
+        model.seed_worlds = lambda histories, branches: [[cut]] * (4 * len(histories))
+
+        def obs(hand, discard):
+            action = SimpleNamespace(action_type=riichienv.ActionType.DISCARD, tile=discard)
+            return SimpleNamespace(hand=hand, drawn_tile=hand[-1], legal_actions=lambda: [action])
+
+        def world(riichi, break_wait, future):
+            env = SimpleNamespace(oya=0, round_wind=0, kyoku_idx=0, honba=0, mjai_log=[],
+                                  riichi_declared=[riichi], melds=[[]], scores=lambda: [25000]*4,
+                                  done=lambda: False, needs_initialize_next_round=False,
+                                  get_observations=lambda: {0:obs(ready + [132], 132)})
+
+            def step(actions):
+                env.mjai_log.append(dict(type="dahai", actor=0, pai=tile136_to_mjai(actions[0].tile)))
+                if len(env.mjai_log) == 1:
+                    return {0:obs(ready + [100], 0 if break_wait else 100)}
+                env.mjai_log.extend([dict(type="ryukyoku"), dict(type="end_kyoku"), dict(type="start_kyoku")])
+                env.honba = 1
+                env.hands, env.melds = [future], [[object()]]
+                return {}
+
+            env.step = step
+            return env, []
+
+        for riichi, broken, next_hand in ((False, False, unready), (False, True, ready),
+                                         (True, False, unready + [132])):
+            with self.subTest(riichi=riichi, broken=broken):
+                raw = {}
+                worlds = [world(riichi, broken, next_hand) for _ in range(500)]
+                report = analyze_puzzle_options(0, {}, [cut], public_worlds=worlds, consume_worlds=True,
+                                                policy_seed=10, model=model, raw_stats_out=raw)
+                counts = raw[cut["action_id"]]["counts"]
+                self.assertEqual(counts["tenpai_only"], 500)
+                self.assertEqual(counts["draw_ready"], 0 if broken else 500)
+                self.assertEqual(report[cut["action_id"]]["draw_tenpai_rate"], 0 if broken else 100)
+
     def test_parallel_plausibility_matches_individual_prefixes(self):
         h, seat, _ = example(PRESSURE)
         position = PublicPosition.from_events(h, seat)

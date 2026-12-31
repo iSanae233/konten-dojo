@@ -70,6 +70,7 @@ class JobReq(BaseModel):
 
 
 class ImportGameReq(SessionRevision):
+    phase: Optional[Literal["live", "round_end", "game_over"]] = None
     seed: int
     game_mode: str = "4p-red-half"
     difficulties: List[str] = ["saint", "saint", "saint"]
