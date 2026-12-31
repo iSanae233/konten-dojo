@@ -10,7 +10,7 @@ set "REPO_MIRROR=https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git
 
 echo ==================================================
 echo   魂天道场 · 老版本修复与一键更新工具
-echo   会补齐代码与 Satori 3.0 权重，保留你的牌谱与环境
+echo   会补齐代码与 Satori 3.1 权重，保留你的牌谱与环境
 echo ==================================================
 echo.
 
@@ -136,11 +136,11 @@ if errorlevel 1 (
 )
 
 echo.
-echo [4/4] 校验 Satori 3.0 模型
+echo [4/4] 校验 Satori 3.1 模型
 ".venv\Scripts\python.exe" auto_update.py --weights-only --repaired
 if errorlevel 1 (
     echo.
-    echo [提示] 代码已修复完成，但 Satori 3.0 模型包尚未通过校验。
+    echo [提示] 代码已修复完成，但 Satori 3.1 模型包尚未通过校验。
     echo        请检查网络后再次双击 启动魂天道场.bat，脚本会自动补齐权重。
     goto failed
 )

@@ -20,8 +20,6 @@ async function run(browser) {
   const title = page.locator("#pzCardTitle");
 
   await page.goto(testOrigin + "/");
-  await page.locator('[data-mode="puzzle"]').click();
-  await page.waitForFunction(() => pzData && !pzLoading);
   async function open(name) {
     await page.evaluate(data => applyImportedJson(data, "puzzle"), syntheticLesson(name));
   }
@@ -48,7 +46,8 @@ async function run(browser) {
         fill: track.firstElementChild.getBoundingClientRect().width,
       };
     }));
-    const weights = (await options.locator(".pz-score-weight strong").allTextContents()).map(parseFloat);
+    const weights = await page.evaluate(() => pzData.ranked.map(o =>
+      puzzleDisplayWeight(-o.relative_pt * DISPLAY_UNITS_PER_PT)));
     for (const [i, {row, track, fill, height, rightAligned}] of widths.entries()) {
       assert.equal(height,4);
       assert(rightAligned, "track must sit below the weight and right of the action");
@@ -76,7 +75,7 @@ async function run(browser) {
     }
     assert(await title.isHidden());
     assert.equal(await panel.locator(".mine .pz-score-grade").innerText(), grades[expected]);
-    assert.equal(await panel.locator(".pz-score-head b").innerText(), "Satori 3.0 推荐度");
+    assert.equal(await panel.locator(".pz-score-head b").innerText(), "Satori 3.1 推荐度");
     assert.doesNotMatch(await panel.innerText(), /ΔQ|与首选一致/);
     assert.equal(await options.count(), ranked.length);
     assert.equal(await panel.locator(".pz-choice.mine").count(), 1);
@@ -91,8 +90,8 @@ async function run(browser) {
       assert.equal(await row.locator(".pz-score-grade").innerText(), grades[grade]);
       assert.equal(await row.locator(".pz-score-weight strong").innerText(), item.rel_prob + "%");
     }
-    const columns = () => panel.locator(".pz-comparison").evaluate(el =>
-      el.childElementCount ? getComputedStyle(el).gridTemplateColumns.split(" ").length : 0);
+    const columns = () => panel.locator(".pz-comparison").evaluateAll(([el]) =>
+      el?.childElementCount ? getComputedStyle(el).gridTemplateColumns.split(" ").length : 0);
     const hasRadar = await page.evaluate(() => pzData.ranked.every(o => o.teaching_axes));
     assert.equal(await columns(),hasRadar ? 2 : 0);
     await checkLayout();
@@ -116,11 +115,11 @@ async function run(browser) {
   await open("discard-6m-vs-3p");
   await answer("A", "ok");
   assert.equal(await diagramRows.count(), 2);
-  assert.deepEqual((await tiles(diagram.locator(".pz-ghost"))).sort(), ["3p", "6p"]);
+  assert.deepEqual((await tiles(diagram.locator(".pz-ghost"))).sort(), ["三筒", "六筒"]);
   for (const row of await diagramRows.all()) {
     const real = await row.locator("img").evaluateAll(imgs =>
       imgs.filter(img => !img.closest(".pz-ghost")).map(img => img.alt));
-    assert.deepEqual(real.sort(), ["1p", "2p", "3p", "3p", "4p", "5pr", "6p"]);
+    assert.deepEqual(real.sort(), ["一筒", "二筒", "三筒", "三筒", "四筒", "赤五筒", "六筒"].sort());
   }
   console.log("PASS first choice, two possible pairs and their missing tiles");
 
@@ -139,7 +138,7 @@ async function run(browser) {
   assert.deepEqual(await options.locator(".pz-score-grade").allTextContents(), ["妙手", "妙手"]);
   assert.equal(await panel.locator(".pz-choice.mine.ok").count(), 1);
   const exported = await page.evaluate(() => buildCurrentExportPayload().payload);
-  assert.equal(exported.model, "satori-3.0");
+  assert.equal(exported.model, "satori-3.1");
   assert(exported.user_choice.is_best && exported.satori_options.every(o=>o.is_best));
   console.log("PASS second choice marked correct in a near-tie");
 
@@ -147,8 +146,8 @@ async function run(browser) {
   await answer("B", "bad");
   assert.equal(await diagramRows.count(), 2);
   const risky = diagramRows.filter({has: page.locator(".pz-dead")});
-  assert.deepEqual(await tiles(risky.locator(".pz-dead")), ["9m"]);
-  assert((await tiles(risky)).includes("6m"));
+  assert.deepEqual(await tiles(risky.locator(".pz-dead")), ["九万"]);
+  assert((await tiles(risky)).includes("六万"));
   assert.match(await risky.innerText(), /振听/);
   assert.deepEqual(errors, []);
   console.log("PASS exhausted wait, furiten and incorrect feedback at both widths");

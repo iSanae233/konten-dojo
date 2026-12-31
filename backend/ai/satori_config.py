@@ -1,6 +1,16 @@
 """Runtime defaults shared by live inference, scoring and rollout."""
 import logging
 import os
+import sys
+from importlib.util import find_spec
+
+
+def torch_available():
+    if sys.platform == "darwin":
+        return False
+    if "torch" in sys.modules:
+        return sys.modules["torch"] is not None
+    return find_spec("torch") is not None
 
 
 def default_device():

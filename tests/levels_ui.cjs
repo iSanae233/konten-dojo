@@ -55,7 +55,7 @@ async function run(browser) {
   assert.deepEqual(await stats(), [[],"D","ok"]);
   assert.equal(await page.locator(".pz-score-row.ok").count(), 2);
   assert.equal(await page.locator(".pz-score-row.mine .pz-score-grade").innerText(), "妙手");
-  assert.equal(await page.locator("#pzAnswerPanel .pz-score-head b").innerText(), "Satori 3.0 推荐度");
+  assert.equal(await page.locator("#pzAnswerPanel .pz-score-head b").innerText(), "Satori 3.1 推荐度");
   assert.match(await page.locator(".pz-diff-bar-txt").innerText(), /七八九万[^]*雀头/);
   assert.deepEqual(await inView(), []);
   const diagram = page.locator(".pz-diagram-groups").last();
@@ -95,7 +95,8 @@ async function run(browser) {
   assert.deepEqual(await stats(), before);
   assert.equal(await page.evaluate(() => buildCurrentExportPayload().payload.user_choice.letter), "D");
   await page.locator('[data-compare="560"]').press("Enter");
-  assert.equal(explanations,count);
+  // Switching to a new pair loads one explanation. Returning uses the cached pair.
+  assert.equal(explanations,count+1);
   await answered();
   assert.match(await page.locator(".pz-diff-bar-txt").innerText(), /七八九万[^]*雀头/);
   assert.deepEqual(await inView(), []);

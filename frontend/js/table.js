@@ -8,7 +8,7 @@ const DIFF_OPTS = [
 ];
 
 let gState = null;
-const SATORI_MODEL_VERSION = "3.0";
+const SATORI_MODEL_VERSION = "3.1";
 const SATORI_MODEL_TAG = `satori-${SATORI_MODEL_VERSION}`;
 const SATORI_DISPLAY_NAME = `Satori ${SATORI_MODEL_VERSION}`;
 function formatModelName(tag) {

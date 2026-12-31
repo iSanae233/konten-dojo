@@ -1,4 +1,4 @@
-torch>=2.6.0
+torch>=2.6.0; sys_platform != "darwin"
 numpy>=1.26.0
 riichienv>=0.4.12
 fastapi>=0.115.0

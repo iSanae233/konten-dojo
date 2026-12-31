@@ -1,4 +1,4 @@
-"""Exercise the live GameSession with real Satori 3.0 evaluations and synthetic deals."""
+"""Exercise the live GameSession with real Satori 3.1 evaluations and synthetic deals."""
 
 import os
 import random
@@ -106,7 +106,7 @@ class DecisionGradeTests(unittest.TestCase):
                 session.lock = Lock()
                 session.game_mode = "4p-red-half"
                 session.human_seat = 0
-                session.model = SimpleNamespace(tag="satori-3.0")
+                session.model = SimpleNamespace(tag="satori-3.1")
                 session.names = ["A", "B", "C", "D"]
                 session.human_stats = dict(deal_ins=0)
                 session.kyoku_start_idx = 0
@@ -212,7 +212,7 @@ class DecisionGradeTests(unittest.TestCase):
                 self.assertEqual(review["is_bad"], expected == "bad")
 
 
-@unittest.skipUnless(os.getenv("DOJO_MODEL_TEST"), "set DOJO_MODEL_TEST=1 to run Satori 3.0 sessions")
+@unittest.skipUnless(os.getenv("DOJO_MODEL_TEST"), "set DOJO_MODEL_TEST=1 to run Satori 3.1 sessions")
 class LiveSessionTests(unittest.TestCase):
     def assert_decisions(self, state, count, recent):
         live = state["live_eval"]

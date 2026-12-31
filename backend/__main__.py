@@ -6,13 +6,15 @@ import threading
 import time
 import webbrowser
 from backend.ai.satori_identity import MODEL_DISPLAY_NAME
-from backend.ai.satori_config import default_device
+from backend.ai.satori_config import default_device, torch_available
 from backend import APP_VERSION
 
 
 def _preimport_torch():
     # Python's module lock also gates the regular import in bundle._check_cuda.
     # Leave device probing and the CPU fallback to that single initialization path.
+    if not torch_available():
+        return
     try:
         import torch  # noqa: F401
     except Exception:
@@ -37,7 +39,8 @@ def _open_browser_when_ready(host: str, port: int):
 
 
 def main():
-    if os.getenv("DOJO_SKIP_WARMUP") != "1" and default_device() in ("auto", "cuda"):
+    if (os.getenv("DOJO_SKIP_WARMUP") != "1" and default_device() in ("auto", "cuda")
+            and torch_available()):
         threading.Thread(target=_preimport_torch, name="torch-import", daemon=True).start()
 
     from backend.api.server import app

@@ -449,7 +449,7 @@ def _save_snapshot(payload, cat, entry_id, fname, title, subtitle, *, import_met
 def mistake_job(payload):
     """Validate both imported and local archives before registering a fresh job."""
     if (not isinstance(payload, dict) or payload.get("kind") != "mistake_set"
-            or payload.get("model_tag") != MODEL_TAG):
+            or payload.get("model_tag") not in (MODEL_TAG, "satori-3.0")):
         raise ValueError("错题集格式或模型版本不匹配")
     rounds, items = payload.get("rounds"), payload.get("items")
     seat = payload.get("pov_seat")
@@ -474,10 +474,14 @@ def mistake_job(payload):
         if (not rd or not 1 <= item["ev_idx"] <= len(rd["events"])
                 or rd["events"][0]["type"] != "start_kyoku"):
             raise ValueError("错题集题目位置超出牌局范围")
+    if payload["model_tag"] != MODEL_TAG:
+        # Rebuild each puzzle from the replay, never present stale grades as current.
+        items = [{key: item[key] for key in ("round_idx", "ev_idx", "actual_id", "action_id",
+                                             "actual", "turn", "label") if key in item} for item in items]
     game = {key: payload[key] for key in ("rounds", "source", "room", "wall_provenance", "is_hanchan")}
     game["rounds"] = [dict(rd, events=normalize_events(rd["events"])) for rd in rounds]
     return dict(mode="mistakes", game=game, items=items, pov_seat=seat, room=payload["room"],
-                review_seats=review_seats(payload),
+                review_seats=review_seats(payload) if payload["model_tag"] == MODEL_TAG else [],
                 wall_mode=payload["wall_mode"], player_name=payload["player_name"])
 
 

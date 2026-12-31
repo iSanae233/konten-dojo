@@ -6,7 +6,7 @@ const {readFileSync} = require("node:fs");
 const {join} = require("node:path");
 const {test} = require("node:test");
 const vm = require("node:vm");
-const MODEL = "satori-3.0";
+const MODEL = "satori-3.1";
 const scores = require("node:fs").readdirSync(join(__dirname,"fixtures/scores")).filter(f => f.endsWith(".json"));
 const copy = data => JSON.parse(JSON.stringify(data));
 
@@ -262,7 +262,7 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   let state = "error";
   ui.fetch = async (url, options) => {
     if (url === "/api/health") return {ok:true, json:async () => ({
-      version:"5.4.1", model_display_name:"Satori 3.0", update_status:{state:"update_available"},
+      version:"5.4.2", model_display_name:"Satori 3.1", update_status:{state:"update_available"},
     })};
     assert.equal(url, "/api/check_update");
     assert.equal(options.method, "POST");
@@ -277,12 +277,12 @@ test("brandVer keeps its version, reflects update checks and copies diagnostics"
   nodes.brandVer.onclick();
   assert.equal(nodes.updatePanel.hidden, false);
   assert.equal(nodes.updatePanel.style.left, "332px");
-  assert.equal(nodes.updateVersion.textContent, "v5.4.1 · Satori 3.0");
+  assert.equal(nodes.updateVersion.textContent, "v5.4.2 · Satori 3.1");
   await nodes.checkUpdate.onclick();
   assert.equal(nodes.brandVer.dataset.state, "error");
-  assert.equal(nodes.brandVer.textContent, "v5.4.1");
+  assert.equal(nodes.brandVer.textContent, "v5.4.2");
   await nodes.copyDiagnostics.onclick();
-  assert.equal(copied, "v5.4.1 · Satori 3.0\nerror\n检查结果\nGit timeout");
+  assert.equal(copied, "v5.4.2 · Satori 3.1\nerror\n检查结果\nGit timeout");
   assert.equal(toast, "诊断信息已复制");
   state = "up_to_date";
   await nodes.checkUpdate.onclick();
@@ -418,25 +418,25 @@ test("seals target the correct declaration or meld and pulses expire across redr
   assert.ok(seals.every(s=>s.removed));
 });
 
-test("dojo 5.4.1 and userscript 5.2 share the Satori model", () => {
+test("dojo 5.4.2 and userscript 5.2.1 share the Satori model", () => {
   const {run} = session();
   assert.equal(run("SATORI_MODEL_TAG"), MODEL);
   const frontend = join(__dirname, "..", "frontend");
   const page = readFileSync(join(frontend, "index.html"), "utf8");
-  assert.ok(page.includes("魂天道场 v5.4.1 · Satori 3.0"));
-  assert.match(page, /id="brandVer"[^>]*>v5\.4\.1<\/span>/);
+  assert.ok(page.includes("魂天道场 v5.4.2 · Satori 3.1"));
+  assert.match(page, /id="brandVer"[^>]*>v5\.4\.2<\/span>/);
   for (const folder of ["integrations", "docs", "scripts"]) {
     const plugin = readFileSync(join(__dirname, "..", folder, "konten-dojo.user.js"), "utf8");
-    assert.match(plugin, /@description.*魂天道场 5\.4\.1，/);
-    assert.match(plugin, /@version\s+5\.2\s*$/m);
-    assert.ok(plugin.includes("const VERSION = '5.2'"));
+    assert.match(plugin, /@description.*魂天道场 5\.4\.2，/);
+    assert.match(plugin, /@version\s+5\.2\.1\s*$/m);
+    assert.ok(plugin.includes("const VERSION = '5.2.1'"));
     assert.ok(plugin.includes("const SATORI_MODEL_TAG = '" + MODEL + "'"));
   }
   const assets = Array.from(page.matchAll(/(?:href|src)="\/static\/([^"]+)"/g), m => m[1]);
-  assert.ok(assets.includes("js/table.js?v=5.4.1"));
+  assert.ok(assets.includes("js/table.js?v=5.4.2"));
   for (const url of assets) {
     const [file, query] = url.split("?");
-    assert.equal(query, "v=5.4.1", file);
+    assert.equal(query, "v=5.4.2", file);
     assert.ok(readFileSync(join(frontend, file)).length > 0, file);
   }
 });
@@ -476,7 +476,7 @@ test("native IDs, Q and six axes survive export",async () => {
     await ui.applyImportedJson(data,"puzzle");
     const pz = run("pzData");
     const html = ui.puzzleScores(pz,pz.ranked,pz.ranked[1],pz.ranked[1],[]);
-    assert.match(html,/Satori 3\.0 推荐度/);
+    assert.match(html,/Satori 3\.1 推荐度/);
     const payload = ui.buildCurrentExportPayload().payload;
     assert.equal(payload.model,MODEL);
     assert.equal(payload.schema,"konten-dojo-v3");
@@ -512,7 +512,7 @@ test("a safer discard keeps its bad grade and gets a separate label", async () =
   run("pzRevealed=true; pzBestPick=pzData.ranked[2].letter");
   ui.renderPuzzleAnswer();
   const answer = elements.pzAnswerPanel.innerHTML;
-  assert.match(answer,/pz-score-head[^]*?Satori 3\.0 推荐度<\/b>\s*<span class="pz-topic">防守合理<\/span>/);
+  assert.match(answer,/pz-score-head[^]*?Satori 3\.1 推荐度<\/b>\s*<span class="pz-topic">防守合理<\/span>/);
   assert.match(answer,/pz-score-grade bad">恶手/);
   assert.doesNotMatch(answer,/pzDeepBtn|ΔQ|与首选一致/);
   run("pzBestPick=pzData.ranked[0].letter");
@@ -1002,7 +1002,7 @@ test("live review folds options and details independently across turns without f
   // Fold upper options only: lower details remain visible
   ui.toggleLiveCoach();
   ui.renderPlayCoach({...decision,turn:2});
-  assert.match(box.innerHTML,/Satori 3\.0 推荐度[^]*aria-expanded="false"[^]*▸/);
+  assert.match(box.innerHTML,/Satori 3\.1 推荐度[^]*aria-expanded="false"[^]*▸/);
   assert.doesNotMatch(box.innerHTML,/防守合理|pz-score-row/);
   assert.match(box.innerHTML,/AI解析|pz-public-box/);
   // Fold lower details too: both collapsed, comparison header + 500盘 stay visible
@@ -1064,7 +1064,7 @@ test("live decisions share the puzzle card and cancel pending starts and late po
   resolvePoll(reply({job_id:"late",status:"ready",data:{},n:500}));
   await flush();
   assert.deepEqual(requests.at(-1),["/api/puzzle_cancel_analysis",{job_id:"late"}]);
-  assert.match(box.innerHTML,/pz-score-head[^]*Satori 3\.0 推荐度/);
+  assert.match(box.innerHTML,/pz-score-head[^]*Satori 3\.1 推荐度/);
   assert.match(box.innerHTML,/pz-radar[^]*攻防净差[^]*和牌路线分布/);
   assert.match(box.innerHTML,/playDeepBtn/);
   assert.doesNotMatch(box.innerHTML,/ΔQ|与首选一致/);
@@ -1169,11 +1169,21 @@ test("replay-only imports send game actions without saved grades or choices",asy
   assert.equal(called,1);
   await ui.applyImportedJson({...input, game_mode:"东风场", replay:{...replay, game_mode:undefined}});
   assert.equal(called,2);
+  await ui.applyImportedJson({...input,model:"satori-3.0"}, "puzzle");
+  assert.equal(called,3);
   assert.equal(run("pzData"),response);
   await assert.rejects(ui.applyImportedJson({...input,model:"other",replay:null}),/无法重新评估/);
   await assert.rejects(ui.applyImportedJson({...input,model:MODEL,schema:"old",replay:null}),/无法重新评估/);
   assert.equal(run("pzData"),response);
   assert.throws(()=>ui.checkedSatori({model_tag:"other"}),/版本不匹配/);
+});
+
+test("3.0 snapshots without a replay retain read-only native actions", async () => {
+  const {ui,run} = session();
+  await ui.applyImportedJson({...copy(example), model:"satori-3.0", replay:null}, "puzzle");
+  assert.equal(run("pzData.model_tag"), "satori-3.0");
+  assert.equal(run("pzData._imported"), true);
+  assert.equal(run("pzData.ranked[0].action_id"), example.satori_options[0].action_id);
 });
 
 test("drawn and concealed copies retain separate native IDs", async () => {
@@ -1253,15 +1263,15 @@ test("Paipu ledger shows dated rows and a library summary, hiding headers for em
   assert.equal(summary.textContent,"2 局 · 1 题");
 });
 
-test("older reviews show only final scores until a successful Satori 3.0 rescore",async () => {
+test("older reviews show only final scores until a successful Satori 3.1 rescore",async () => {
   const {ui,run,list} = session();
-  const row = {model_tag:"satori-2.0",category:"majsoul",id:"replay1",rank:2,score:30900,overall_play:51,bad_count:77};
+  const row = {model_tag:"satori-3.0",category:"majsoul",id:"replay1",rank:2,score:30900,overall_play:51,bad_count:77};
   ui.row = row;
   run("paipuLibEntries=[row];renderPaipuLibrary()");
   assert.match(list.innerHTML,/class="pl-row-card"[^>]*data-rank="2"/);
   assert.match(list.innerHTML,/class="pl-rank">2位<\/b>\s*<span class="pl-score">30,900<\/span>/);
-  assert.match(list.innerHTML,/title="用 Satori 3.0 重新复盘"[^>]*>\s*重评<\/button>/);
-  assert.match(list.innerHTML,/旧版模型记录 · 请点击「重评」使用 Satori 3.0 更新/);
+  assert.match(list.innerHTML,/title="用 Satori 3.1 重新复盘"[^>]*>\s*重评<\/button>/);
+  assert.match(list.innerHTML,/旧版模型记录 · 请点击「重评」使用 Satori 3.1 更新/);
   assert.doesNotMatch(list.innerHTML,/51分|错题\(77\)/);
   const entry = {...row,model_tag:MODEL,bad_count:0,overall_play:80};
   const calls = [];
@@ -1272,7 +1282,7 @@ test("older reviews show only final scores until a successful Satori 3.0 rescore
   await Promise.all([ui.reviewSavedPaipu(row.id),ui.reviewSavedPaipu(row.id)]);
   assert.deepEqual(calls,[["/api/paipu/review/replay1","POST"],["/api/paipu/list?category=all",undefined]]);
   assert.match(list.innerHTML,/80分/);
-  assert.doesNotMatch(list.innerHTML,/用 Satori 3.0 重新复盘/);
+  assert.doesNotMatch(list.innerHTML,/用 Satori 3.1 重新复盘/);
 });
 
 function librarySession() {
@@ -2462,7 +2472,7 @@ test("call requests bind the original pick and native evidence to the displayed 
   const [pon,pass] = copy(example.satori_options);
   Object.assign(pon,{mjai_type:"pon",action_id:631,pai:"P",consumed:["P","P"]});
   Object.assign(pass,{mjai_type:"none",action_id:680,pai:null,consumed:[]});
-  const target = {ranked:[pon,pass],model_tag:"satori-3.0",board:{last_tile:"P",last_actor:3}};
+  const target = {ranked:[pon,pass],model_tag:"satori-3.1",board:{last_tile:"P",last_actor:3}};
   let request;
   ui.fetch = async (path,opts) => {
     request = [path,JSON.parse(opts.body)];

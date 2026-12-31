@@ -1,0 +1,135 @@
+name: Satori 3.1 native
+
+on:
+  push:
+    branches-ignore: [traffic-data]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-15
+            arch: arm64
+            tag: satori-3.1-macos-arm64
+            python: .venv/bin/python
+          - platform: win-x64
+            runner: windows-latest
+            arch: x64
+            tag: satori-3.1
+            python: .venv/Scripts/python.exe
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONNOUSERSITE: "1"
+      RELEASE_TAG: ${{ matrix.tag }}
+      PY: ${{ matrix.python }}
+      TARGET: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.arch }}
+      - name: Install runtime wheels only
+        run: |
+          python -m venv .venv
+          "$PY" -m pip install -r requirements.txt --only-binary=:all:
+          "$PY" -m pip check
+      - name: Check Apple Silicon launcher and runtime
+        if: runner.os == 'macOS'
+        run: |
+          bash -n ./启动魂天道场.command
+          test -x ./启动魂天道场.command
+          "$PY" -B - <<'PY'
+          import platform
+          from importlib.util import find_spec
+          assert platform.machine() == "arm64"
+          for name in ("torch", "cmake"):
+              assert find_spec(name) is None, name
+          PY
+      - name: Build Mikiri with system CMake
+        run: '"$PY" -B scripts/build_native_bundle.py --platform "$TARGET"'
+      - name: Check arm64, Accelerate and SHA-256
+        if: runner.os == 'macOS'
+        run: |
+          cd "dist/$RELEASE_TAG"
+          lib=libmikiri_c.dylib
+          lipo "$lib" -verify_arch arm64
+          deps=$(otool -L "$lib")
+          echo "$deps"
+          grep -F 'Accelerate.framework/' <<< "$deps"
+          awk 'NR > 1 && $1 !~ /^\/(System\/Library|usr\/lib)\// && $1 != "@rpath/libmikiri_c.dylib" {exit 1}' <<< "$deps"
+          shasum -a 256 -c SHA256SUMS
+      - name: Check x64, exported C ABI and static CRT
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          $dll = "dist/$env:RELEASE_TAG/libmikiri_c.dll"
+          $headers = & $dumpbin /headers $dll
+          if (-not ($headers -match '8664 machine')) { throw 'Expected x64 DLL' }
+          $exports = & $dumpbin /exports $dll
+          $exports
+          foreach ($name in 'mikiri_model_load_file','mikiri_advance_v2','mikiri_advance_batch_v2','mikiri_projector_step') {
+            if (-not ($exports -match "\b$name\b")) { throw "Missing export $name" }
+          }
+          $deps = & $dumpbin /dependents $dll
+          $deps
+          $imports = $deps | Where-Object { $_ -match '^\s+\S+\.dll\s*$' }
+          if (-not $imports -or ($imports -notmatch '^\s+KERNEL32\.dll\s*$')) { throw 'Unexpected DLL dependency' }
+      - name: Authenticate and test the candidate on native CPU
+        env:
+          DOJO_MODEL_TEST: "1"
+          SATORI_DEVICE: cpu
+        run: |
+          "$PY" -B - <<'PY'
+          import hashlib, os, sys, unittest
+          from pathlib import Path
+          from backend.ai import satori_identity as identity
+          from scripts.satori_bundle.satori3_engine import verify_bundle
+          root = Path("dist") / identity.RELEASE_TAG
+          assert root.name == os.environ["RELEASE_TAG"]
+          pin = hashlib.sha256((root / "SHA256SUMS").read_bytes()).hexdigest()
+          assert pin == Path("dist/BUNDLE_SHA256.txt").read_text().strip()
+          verify_bundle(root, expected_sha256=pin, platform=os.environ["TARGET"])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"{root.name} BUNDLE_SHA256={pin}", file=summary)
+          # Trust this build only in the test process, before importing the product loader.
+          if sys.platform == "darwin":
+              identity.MACOS_BUNDLE_SHA256 = pin
+          else:
+              identity.WIN_BUNDLE_SHA256 = pin
+          identity.BUNDLE_SHA256 = pin
+          identity.MODEL_DIR = root.resolve()
+          identity.WEIGHTS_PATH = identity.MODEL_DIR / identity.WEIGHTS_PATH.name
+          tests = unittest.main(module=None, argv=["unittest", "-v", "tests.test_macos",
+                        "tests.test_distribution", "tests.test_migration", "tests.test_auto_update",
+                        "tests.test_product_model.StartupContract",
+                        "tests.test_satori3_adapter", "tests.test_satori3_backend_e2e.BackendE2E.test_replay_puzzle"],
+                        exit=False)
+          if not tests.result.wasSuccessful():
+              sys.exit(1)
+          if sys.platform == 'darwin':
+              assert 'torch' not in sys.modules
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.tag }}
+          path: |
+            dist/${{ matrix.tag }}/
+            dist/BUNDLE_SHA256.txt
+          if-no-files-found: error

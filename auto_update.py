@@ -1,4 +1,4 @@
-"""Safe auto-updater and Satori 3.0 bundle bootstrapper invoked by 启动魂天道场.bat."""
+"""Safe auto-updater and Satori 3.1 bundle bootstrapper for both launchers."""
 from __future__ import annotations
 
 import hashlib
@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from importlib import metadata
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,18 +18,20 @@ import urllib.request
 
 from backend import APP_VERSION, ROOT
 from backend.ai import bundle
-from backend.ai.satori_identity import MODEL_DIR, MODEL_TAG
+from backend.ai.satori_identity import MODEL_DIR, RELEASE_TAG, WEIGHTS_PATH, WEIGHTS_SHA256
 
 _STAMP_PATH = ROOT / ".git" / ".last_auto_update"
 _DEPS_PATH = ROOT / "__pycache__" / "requirements.sha256"
 _CHECK_INTERVAL_SEC = 600  # Skip remote check if already checked within 10 minutes
 
-RELEASE_TAG = MODEL_TAG
+NO_REPO_MESSAGE = ("当前目录不含 Git 仓库，已跳过程序更新" if sys.platform == "darwin"
+                   else "未找到 Git 仓库，请运行更新失败修复.bat")
 REPO_DIRECT_URL = "https://github.com/iqichen/konten-dojo.git"
 MIRROR_PREFIX = "https://gh-proxy.com/"
 LEGACY_MIRROR_HOSTS = ("ghfast.top",)
 PIP_MIRROR_URL = "https://pypi.tuna.tsinghua.edu.cn/simple"
-RELEASE_BASE = f"https://github.com/iqichen/konten-dojo/releases/download/{RELEASE_TAG}"
+RELEASE_ROOT = "https://github.com/iqichen/konten-dojo/releases/download"
+RELEASE_BASE = f"{RELEASE_ROOT}/{RELEASE_TAG}"
 RELEASE_MIRROR = f"{MIRROR_PREFIX}{RELEASE_BASE}"
 
 
@@ -100,6 +103,28 @@ def _download_url(url: str, dest: pathlib.Path, label: str, timeout: int = 30) -
             raise OSError("下载中断，已保留进度")
 
 
+def _reuse_weights(target, digest):
+    """Copy verified 3.0 weights without touching the original or a resumable download."""
+    for tag in ("satori-3.0", "satori-3.0-macos-arm64"):
+        old = target.parent.parent / tag / target.name
+        try:
+            if old.parent.is_symlink() or old.is_symlink() or not old.is_file():
+                continue
+            if _sha256_file(old) != digest:
+                continue
+            with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+                copy = pathlib.Path(tmp) / target.name
+                shutil.copyfile(old, copy)
+                if _sha256_file(copy) != digest:
+                    continue
+                os.replace(copy, target)
+            print(f"[模型] 已复用 {tag} 的权重", flush=True)
+            return True
+        except OSError:
+            continue
+    return False
+
+
 def ensure_satori_weights(model_dir: pathlib.Path = MODEL_DIR, downloader=None) -> bool:
     """Authenticate the manifest before using any filenames, then repair only bad files."""
     folder = pathlib.Path(model_dir)
@@ -117,6 +142,10 @@ def ensure_satori_weights(model_dir: pathlib.Path = MODEL_DIR, downloader=None) 
             # The strict bundle validator rejects leftover, mismatched partials.
             part.unlink(missing_ok=True)
             return
+        if (name == WEIGHTS_PATH.name and digest == WEIGHTS_SHA256 and not target.exists()
+                and _reuse_weights(target, digest)):
+            part.unlink(missing_ok=True)
+            return
         for base in (RELEASE_MIRROR, RELEASE_BASE):
             try:
                 fetch(f"{base}/{name}", part, name)
@@ -130,6 +159,7 @@ def ensure_satori_weights(model_dir: pathlib.Path = MODEL_DIR, downloader=None) 
         raise OSError(f"无法补齐 {name}")
 
     try:
+        bundle.require_bundle_pin()
         if folder.is_symlink():
             raise ValueError("拒绝模型目录链接")
         folder.mkdir(parents=True, exist_ok=True)
@@ -141,10 +171,10 @@ def ensure_satori_weights(model_dir: pathlib.Path = MODEL_DIR, downloader=None) 
             for name, digest in bundle.read_checksums(folder).items():
                 repair(name, digest)
             bundle.validate_metadata(folder)
-        print(f"[模型] {MODEL_TAG} 全部文件已通过 SHA-256 校验", flush=True)
+        print(f"[模型] {RELEASE_TAG} 全部文件已通过 SHA-256 校验", flush=True)
         return True
     except (ValueError, OSError) as exc:
-        print(f"[模型] {MODEL_TAG} 未通过校验 ({exc})", flush=True)
+        print(f"[模型] {RELEASE_TAG} 未通过校验 ({exc})", flush=True)
         return False
 
 
@@ -220,7 +250,7 @@ def _source_name(url):
 def check_remote_version():
     """Compare branch tips without fetching objects or changing local Git state."""
     if not (ROOT / ".git").exists():
-        return _status("skipped", "未找到 Git 仓库，请运行更新失败修复.bat")
+        return _status("skipped", NO_REPO_MESSAGE)
     try:
         branch = _git_value("rev-parse", "--abbrev-ref", "HEAD")
         if branch == "HEAD":
@@ -304,6 +334,8 @@ def _sync_requirements(force=False) -> None:
         return
     print("[更新] 正在同步 requirements.txt ...", flush=True)
     cmd = [sys.executable, "-m", "pip", "install", "-r", str(req)]
+    if sys.platform == "darwin":
+        cmd.append("--only-binary=:all:")
     for source in (["-i", PIP_MIRROR_URL], []):
         try:
             result = subprocess.run(cmd + source, timeout=600, cwd=str(ROOT))
@@ -324,7 +356,7 @@ def _sync_requirements(force=False) -> None:
 def check_git_update() -> bool | None:
     """True for a new revision, False for up-to-date, None for skipped/failed."""
     if not (ROOT / ".git").exists():
-        _status("skipped", "未找到 Git 仓库，请运行更新失败修复.bat")
+        _status("skipped", NO_REPO_MESSAGE)
         return None
     try:
         if time.time() - float(_STAMP_PATH.read_text(encoding="utf-8")) < _CHECK_INTERVAL_SEC:
@@ -386,6 +418,11 @@ def check_git_update() -> bool | None:
 
 
 def main(argv: list[str] | None = None):
+    try:
+        bundle.require_bundle_pin()
+    except ValueError as exc:
+        print(f"[错误] {exc}", flush=True)
+        return 1
     args = sys.argv[1:] if argv is None else argv
     repair = "--sync-deps" in args
     updated = None if repair or "--weights-only" in args else check_git_update()
@@ -397,17 +434,18 @@ def main(argv: list[str] | None = None):
         ).returncode
     if repair or "--after-pull" in args or "--weights-only" not in args:
         try:
-            if repair:
+            if repair and sys.platform != "darwin":
                 _repair_launcher_eol()
             _sync_requirements(force=repair)
         except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError) as exc:
-            _status("error", "Python 依赖同步失败，请运行更新失败修复.bat", str(exc))
+            hint = "请检查网络和 Python 环境后重试" if sys.platform == "darwin" else "请运行更新失败修复.bat"
+            _status("error", f"Python 依赖同步失败，{hint}", str(exc))
             print(f"[错误] Python 依赖同步失败：{exc}。请检查网络及运行环境后重试。", flush=True)
             return 1
         if repair and "--weights-only" not in args:
             return 0
     if not ensure_satori_weights():
-        _status("error", "模型校验失败，请检查网络或离线模型包", MODEL_TAG)
+        _status("error", "模型校验失败，请检查网络或离线模型包", RELEASE_TAG)
         return 1
     # Only cache a successful startup or a completed repair. Otherwise a
     # successful retry could inherit a stale failure for the next ten minutes.

@@ -88,8 +88,8 @@ test("no hidden information, rollout state or future events are read", () => {
   assert.deepEqual(assess(state, other), before);
 });
 
-test("satori-3.0 starts its own history and leaves the previous key untouched", () => {
-  const old = "konten_dojo_pz_stats_v1";
+test("satori-3.1 starts its own history and leaves the previous key untouched", () => {
+  const old = "konten_dojo_pz_stats_satori-3.0_v1";
   const keys = {[old]: JSON.stringify({total:30, correct:17, history:[{modeN:4, qLoss:0.4}]})};
   const localStorage = {getItem:key => keys[key], setItem:(key,value) => { keys[key] = value; }};
   const session = loadUi({localStorage}, "puzzle.js");
@@ -98,7 +98,7 @@ test("satori-3.0 starts its own history and leaves the previous key untouched", 
 });
 
 test("recent grades migrate and persist only the last ten answers", () => {
-  const model_tag = "satori-3.0";
+  const model_tag = "satori-3.1";
   let stored = JSON.stringify({model_tag,total: 1, correct: 0, history: [{model_tag,modeN: 4, qLoss: 0.2,grade:"mid"}]});
   const localStorage = {getItem: () => stored, setItem: (_, value) => { stored = value; }};
   const near = cut("2s", -.01);
@@ -146,5 +146,5 @@ test("native pt thresholds are independent of Q and defensive coverage", () => {
   }
   assert.equal(ui.gradePt(null),"");
   assert.equal(ui.gradePt(undefined),"");
-  assert.equal(assess({ranked:[best],model_tag:"satori-3.0"},{q:-3}).grade,"");
+  assert.equal(assess({ranked:[best],model_tag:"satori-3.1"},{q:-3}).grade,"");
 });

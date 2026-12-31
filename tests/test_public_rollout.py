@@ -46,7 +46,7 @@ def poison(events, seat):
 
 class FlatPolicy:
     """Deterministic test actor. Real RiichiEnv stepping, no native runtime."""
-    tag = "satori-3.0"
+    tag = "satori-3.1"
     is_cuda = False
     size = 80
     _encode_pool = SimpleNamespace(map=map)
@@ -225,11 +225,11 @@ class RolloutPolicyTests(ActorTests):
         self.assertEqual(result["data"][str(first["action_idx"])]["ukeire"], 7)
 
     def test_comparisons_do_not_misattribute_or_mix_sources(self):
-        a = dict(action_idx=0, model_tag="satori-3.0", paired_n=0, n_rollouts=64, truncated=0)
+        a = dict(action_idx=0, model_tag="satori-3.1", paired_n=0, n_rollouts=64, truncated=0)
         b = dict(a, action_idx=1, paired_n=64, paired_ev_diff=-500, paired_ev_ci95=100)
         for move in (a, b):
             report = compare_rollouts(a, move, 64, complete=True)
-            self.assertIn("Satori 3.0", report["summary"])
+            self.assertIn("Satori 3.1", report["summary"])
         other = dict(b, model_tag="other")
         self.assertEqual(compare_rollouts(a, other, 64, complete=True)["status"], "unavailable")
 

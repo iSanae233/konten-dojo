@@ -45,6 +45,7 @@ class DependencyTests(unittest.TestCase):
         self.enterContext(mock.patch.multiple(
             updater, ROOT=root, _DEPS_PATH=self.state, _STAMP_PATH=self.stamp))
         self.git = self.enterContext(mock.patch.object(updater, "check_git_update", return_value=False))
+        self.enterContext(mock.patch.object(updater.bundle, "BUNDLE_SHA256", "1"*64))
         self.weights = self.enterContext(mock.patch.object(updater, "ensure_satori_weights", return_value=True))
         self.run = self.enterContext(mock.patch.object(subprocess, "run"))
         self.run.return_value.returncode = 0

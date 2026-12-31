@@ -8,7 +8,7 @@ const origin = testOrigin;
 
 const hand = "2m 2m 5m 6m 8m 4p 5pr 9s E N N P C 1s".split(" ");
 const start = {
-  model_tag: "satori-3.0",
+  model_tag: "satori-3.1",
   game_mode: "4p-red-half", difficulties: ["saint", "saint", "saint"],
   names: ["自家", "下家", "对家", "上家"], seat_winds: ["东","南","西","北"],
   round_label: "东1局", honba: 0, kyotaku: 0, oya: 0, live_left: 69,
@@ -150,7 +150,7 @@ async function run(browser) {
     assert.equal(await coach.locator("[data-hand-tiles]").count(), 0);
     assert.equal(await coach.locator(".pz-score-row").count(), 2);
     assert.equal(await coach.locator(".pz-score-row.mine").count(), 1);
-    assert.equal(await coach.locator(".pz-score-head b").innerText(), "Satori 3.0 推荐度");
+    assert.equal(await coach.locator(".pz-score-head b").innerText(), "Satori 3.1 推荐度");
     assert(await coach.locator(".pz-diff-card").evaluate(el =>
       getComputedStyle(el).borderLeftWidth === "0px" && el.querySelector(".pz-scores").clientWidth === el.clientWidth));
     assert.equal(await coach.locator(".pz-comparison").count(), 1);

@@ -1,22 +1,31 @@
-# <img src="logo.svg" width="26" alt="" /> 魂天道场 v5.4.1 · Windows 新手安装教程
+# <img src="logo.svg" width="26" alt="" /> 魂天道场 v5.4.2 · 零基础新手安装教程
 
-哪怕之前从来没碰过 Python 和命令行也没关系，跟着下面 3 步复制粘贴就能搞定！装完后，你可以用 **本地 AI 道场** 随时练牌，再用 **魂天道场·雀魂助手 v5.2** 复盘自己的雀魂对局。如果哪一步卡住了，不用慌，直接翻到下面的「常见问题」对号入座就行。
+哪怕之前从没碰过 Python 和命令行也没关系！先选一下你的电脑系统，跟着 **3 步复制粘贴**就能跑起来——装完后既有 **本地 AI 道场（Satori 3.1）**，也有 **魂天道场·雀魂助手 v5.2.1** 复盘插件。
 
-[跟着 B 站视频安装（后半段）](https://www.bilibili.com/video/BV1L1Cuz1EJL/) · [返回项目首页](../README.md)
+> **直达入口**：[我是 Windows 电脑](#windows-三步安装) · [我是 Mac 电脑（Apple Silicon）](#macos-apple-silicon三步安装) · [装好了怎么玩](#装好了先怎么玩起来) · [常见问题排查](#常见问题)
+>
+> [B 站视频教程（Windows）](https://www.bilibili.com/video/BV1L1Cuz1EJL/) · [返回项目首页](../README.md)
 
-## 第一步　装好三个小工具
+---
 
-1. **安装 Python 3.12**（用来运行道场）：打开 [Python 3.12 下载页](https://www.python.org/downloads/release/python-31210/)，拉到最下面下载 **Windows installer (64-bit)**。双击打开后，**先勾上最底部的 `Add python.exe to PATH`**，再点 **Install Now**。等它显示「Setup was successful」就可以关掉了。
-2. **安装 Git**（用来下载和自动更新道场）：打开 [Git for Windows](https://git-scm.com/downloads/win) 下载安装，一路点 Next 用默认设置就行，最后点 Finish。
-3. **安装篡改猴插件**（第三步装雀魂助手要用）：在平时玩雀魂的浏览器里装上 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)，然后打开扩展管理页 → 点篡改猴的 **详细信息** → 打开 **允许用户脚本**。
+## Windows 三步安装
 
-> 小提示：Chrome 在地址栏输入 `chrome://extensions` 回车、Edge 输入 `edge://extensions` 回车，就能直接进扩展管理页；旧版浏览器如果找不到「允许用户脚本」，打开右上角的「开发者模式」就行。
+### 第一步　装好 3 个小工具
 
-## 第二步　逐条命令部署并启动道场
+1. **安装 Python 3.12**（用来运行道场）
+   打开 [Python 3.12 下载页](https://www.python.org/downloads/release/python-31210/)，滑到最下面下载 **Windows installer (64-bit)**。双击打开后，**先勾上最底部的 `Add python.exe to PATH`**，再点 **Install Now**。出现「Setup was successful」就可以关掉了。
+2. **安装 Git**（用来下载和自动更新道场）
+   打开 [Git for Windows](https://git-scm.com/downloads/win) 下载安装，一路点 **Next** 用默认设置就行。
+3. **安装篡改猴插件**（第三步装雀魂助手要用）
+   在平时玩雀魂的浏览器里装上 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)，打开扩展管理页 → 点篡改猴的 **详细信息** → 开启 **允许用户脚本**。
 
-新建一个你喜欢的文件夹（比如 `D:\Mahjong`），双击进去。点一下窗口上方显示路径的地址栏，输入 `powershell` 后按回车，就会弹出一个蓝底或黑底的命令行窗口。
+> 小提示：Chrome 地址栏输入 `chrome://extensions`、Edge 输入 `edge://extensions` 回车就能打开扩展管理页。旧版浏览器找不到「允许用户脚本」时，打开右上角的「开发者模式」即可。
 
-下面几条命令**一次复制一条、跑完再贴下一条**。这样哪一步卡住了，一眼就能看出来，不用从头重来：
+### 第二步　复制几条命令并启动道场
+
+新建一个你喜欢的文件夹（比如 `D:\Mahjong`），双击进去。点一下窗口顶部显示路径的地址栏，输入 `powershell` 后按回车，就会打开命令行窗口。
+
+下面几条命令**一次复制一条、跑完再贴下一条**（哪一步卡住一眼就能看出来，不用从头再来）：
 
 **1. 下载道场代码**（如果国内镜像连不上，把链接里的 `https://gh-proxy.com/` 去掉再试）
 
@@ -36,9 +45,7 @@ cd konten-dojo
 py -3.12 -m venv .venv
 ```
 
-**4. 安装 CUDA 版 PyTorch（仅 NVIDIA 独显电脑执行；CPU 版直接跳过这步）**
-
-> 有 N 卡装这一步，模拟推演快很多；没有 N 卡或不确定显卡类型，直接看第 5 步。
+**4. 安装 GPU 加速版 PyTorch（仅 NVIDIA 独显执行；CPU 电脑或不确定显卡类型直接跳过！）**
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
@@ -50,105 +57,165 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 
-全部跑完、窗口里重新出现光标且没有红字报错，部署就搞定了。
+全部跑完没有红字报错，部署就完成啦！
 
-接着回到刚才的文件夹，点进新多出来的 `konten-dojo`，双击 **`启动魂天道场.bat`**。首次启动会自动下载并校验 Satori 3.0 模型权重，稍微等一会儿；黑框里出现「就绪」后，浏览器会自动打开 [魂天道场](http://127.0.0.1:8765)。
+现在回到刚才的文件夹，点进 `konten-dojo`，双击 **`启动魂天道场.bat`**。首次启动会自动下载并校验 **Satori 3.1** 模型包（如果你电脑里已有旧版 `models/satori-3.0/`，会自动复用那 49.1 MiB 权重免重下！）。黑框里出现「就绪」后，浏览器会自动打开 [魂天道场](http://127.0.0.1:8765)。
 
-> **小提醒：练牌和复盘期间，弹出来的黑框先别关**（可以最小化放一边），本地 AI 就在里面跑着呢。以后想打开道场，直接双击同一个启动文件就行。
+> **小提醒：练牌和复盘期间，弹出来的黑框先别关**（可以最小化放一边）。以后想玩，直接双击同一个 `启动魂天道场.bat` 就行。
 
-## 第三步　装上「魂天道场·雀魂助手 v5.2」
+### 第三步　装上「魂天道场·雀魂助手 v5.2.1」
 
-最后一步，把雀魂网页版和本地道场连起来：
+1. 道场启动后，在玩雀魂的浏览器里点击 [**本地一键直装**](http://127.0.0.1:8765/konten-dojo.user.js)（直接从本机读取，不用科学上网；备用入口：[GitHub Pages 安装](https://iqichen.github.io/konten-dojo/konten-dojo.user.js)）。
+2. 在篡改猴确认页点 **安装**，然后刷新雀魂网页版。看到金色「王」字浮窗、点开显示 **本地在线**，就全部搞定了！
 
-1. 在玩雀魂的浏览器里，直接点 [**本地一键直装**](http://127.0.0.1:8765/konten-dojo.user.js)（安装包直接从你电脑里读，不走外网特别稳）。如果打不开，也可以点备用的 [GitHub Pages 安装](https://iqichen.github.io/konten-dojo/konten-dojo.user.js)。
-2. 篡改猴会弹出安装确认页，点一下 **安装**，然后刷新雀魂网页版。看到页面上出现金色「王」字浮窗、点开显示 **本地在线**，就大功告成啦！
+---
+
+## macOS (Apple Silicon) 三步安装
+
+> **省心提示**：适用于 M1 / M2 / M3 / M4 等 Apple Silicon Mac。原生 CPU Accelerate 推理，**不用装 Xcode、不用装 CMake、不用装 PyTorch，也不用自己编译**。（暂不支持 Intel Mac、Rosetta 转译模式和 MPS。）
+
+### 第一步　装好 2 个小工具
+
+1. **安装 Python 3.12**
+   打开 [Python 3.12 下载页](https://www.python.org/downloads/release/python-31210/)，下载 **macOS 64-bit universal2 installer** 并双击安装。
+2. **安装篡改猴插件**
+   在玩雀魂的浏览器里装上 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)，打开扩展管理页 → 篡改猴 **详细信息** → 开启 **允许用户脚本**。
+
+### 第二步　复制 3 条命令并启动道场
+
+按 `Command + 空格`，输入「**终端**」并回车打开窗口。先用 `cd ~/Desktop`（或任意你有写入权限的目录）选好存放位置，然后**一次复制一条**执行：
+
+**1. 下载道场代码**（如提示缺少命令行工具 / Git，按系统弹窗点安装完成后再重跑这一条；镜像慢时去掉 `https://gh-proxy.com/`）
+
+```bash
+git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git
+```
+
+**2. 进入文件夹**
+
+```bash
+cd konten-dojo
+```
+
+**3. 创建独立的 Python 3.12 环境**
+
+```bash
+python3.12 -m venv .venv
+```
+
+完成后在访达（Finder）里打开 `konten-dojo` 文件夹，双击 **`启动魂天道场.command`**。首次启动会自动安装精简依赖并下载校验 **Satori 3.1** Mac 专用模型包。浏览器自动打开 [魂天道场](http://127.0.0.1:8765) 后就大功告成了！
+
+> **小提醒**：使用期间请保持终端窗口开着（最小化即可）。以后直接双击同一个 `.command` 文件启动。如果第一次双击被系统提示「无法打开/未验证开发者」，右键文件选择 **打开** 即可。
+
+### 第三步　装上「魂天道场·雀魂助手 v5.2.1」
+
+同 Windows 第三步：道场启动后点击 [**本地一键直装**](http://127.0.0.1:8765/konten-dojo.user.js)（备用：[GitHub Pages 安装](https://iqichen.github.io/konten-dojo/konten-dojo.user.js)）→ 点 **安装** → 刷新雀魂网页版，看到金色「王」字并显示 **本地在线** 即可。
+
+---
 
 ## 装好了，先怎么玩起来？
 
-1. **先刷一道「何切」找找手感**：可以从「银之间」的四选一开始。拿不准的时候，把鼠标轻轻停在手牌上，底栏就会实时告诉你切掉后几向听、还有几枚进张、会不会退向；听牌时还能直接看听牌张、剩余枚数和振听。新题里闪一下的是触发牌，作答时还会落下轻快的古玉金印。
-2. **点开看看「为什么」**：答完后点一下你刚才纠结的候选牌，左边是六维微光图（速·和·番·防·避·形），右边 2×2 暗玉微格对比攻防净差与拆解、和牌率与均点、即铳率与均损、向听数与一向听均待；下面还有五色和牌路线分布条与 `AI解析`。牌桌上也会常驻三家警戒条与手牌底部 3 档即铳危条。想看得更细，点一下 **模拟500盘** 还能看同牌山配对模拟的胜平负。
-3. **去「全局」和三家 AI 打一把**：三家强度可在 **魂天·极 / 魂天 / 雀圣 / 雀豪 / 雀杰** 5 档中单独调，出牌时照样可以悬停看进张、听牌与手牌即铳危条，右侧复盘支持选项与详情双折叠，选对妙手也能对比二选。一局打完结算弹窗只会盖住牌桌，右侧还留着本局一课与末次决策复盘，可直接原地模拟或悔棋重打。
-4. **复盘一局自己的雀魂实战**：在雀魂网页版打开任意一局已经打完的四麻回放（助手只做赛后复盘哦），点自己的名字就能看到哪几巡有恶手，点「在道场打开」就能一键收进「牌谱」页。顶部会汇总近期均顺、妙手、操作和运气，列表里顺位看金红、实力看绿橘、运气看青紫，一眼分清是打得好还是牌运顺。
+1. **刷一道「何切」找手感**：从「银之间」四选一开始。鼠标停在手牌上就能实时看切掉后几向听、几枚进张、会不会退向；听牌时还能直接看听口、余枚与振听。
+2. **看懂「为什么」**：答完点一下纠结的选项，左侧是六维微光图（速·和·番·防·避·形），右侧对比攻防净差、和牌率、即铳率与向听数；想看得更透，点 **模拟500盘** 跑同牌山配对精算（Satori 3.1 已接入快路径，比旧版快不少！）。
+3. **去「全局」跟三家 AI 实战**：可单独调 **魂天·极 / 魂天 / 雀圣 / 雀豪 / 雀杰** 5 档强度，牌桌常驻三家警戒条和手牌底部 3 档即铳危条，随时可悔棋重打或原地复盘。
+4. **复盘自己的雀魂牌谱**：在雀魂网页版打开任意**已结束**的四麻回放（助手仅限赛后复盘），点玩家名字就能看恶手汇总，一键「在道场打开」收录进「牌谱」页。
+
+---
 
 ## 常见问题
 
 <details>
-<summary>全局的「古玉金印」都有哪些动效？</summary>
+<summary>从旧版（Satori 3.0）升级到 3.1 会不会重下权重？旧牌谱怎么办？</summary>
 
-自家（0 号位）和三家 AI 的吃碰杠、立直都会落下古玉金印，杠宝牌会 3D 翻面，立直棒滑入的同时会浮出 `-1000`，最新弃牌轻微高光，首次听牌或振听会有一次轻呼吸提示。
-
-和牌结算前会先给 800ms 前置演出：荣和落朱砂印、自摸落墨玉印，并高亮放铳牌、抢杠牌或自摸牌（双响/三响同步落印不拖节奏）；流局则以银灰印宣告。满贯及以上还会落下鎏金横印，里宝牌逐张翻面，终局点亮首位。
+- **Windows 免重下权重**：升级时请保留原来的 `models/satori-3.0/` 文件夹。启动器会按校验值把里面 49.1 MiB 的权重自动复制到 `models/satori-3.1/`，只需拉取少量新代码与引擎文件。
+- **旧牌谱重评**：之前的牌谱不会丢，打开「牌谱」页点 **重评** 即可用 Satori 3.1 重新算分；没有完整回放历史的旧何切存档仍可只读查看。
+- **升级前小习惯**：建议顺手备份一下 `data/replays/` 文件夹。
 
 </details>
 
 <details>
-<summary>部署中途报错了，怎么排查？</summary>
+<summary>部署中途报错了，或者提示找不到 git / py / python3.12？</summary>
 
-不用删整个文件夹！直接看上面第 1～5 步停在哪一条：如果 `konten-dojo` 文件夹已经下载好了，重新打开 PowerShell 先 `cd konten-dojo` 进去，再从报错的那一步继续跑就行。国内镜像偶尔连不上时，可以把 `git clone` 链接里的 `https://gh-proxy.com/` 去掉再试。
+不用删整个文件夹！重新打开终端，`cd konten-dojo` 进到项目目录，从报错的那一条继续跑就行。
 
-如果提示找不到 `git` 或 `py`，先回第一步确认安装完成，再关掉 PowerShell 重新打开一次。另外可以跑下面这条命令，确认输出是 `64`（确保装的是 64 位 Python 3.12）：
+- **Windows**：确认 Python 安装时勾了 `Add python.exe to PATH`，装完关掉 PowerShell 重开一次；也可执行下面命令确认输出是 `64`（64 位 Python）：
 
 ```powershell
 py -3.12 -c "import struct; print(struct.calcsize('P') * 8)"
 ```
 
-全部跑完后双击 `启动魂天道场.bat` 即可。
+- **macOS**：如果你是 Apple Silicon Mac 却提示不支持的架构，先在终端运行 `uname -m`，确保输出是 `arm64`（不是 `x86_64` / Rosetta 终端）；如果是 `x86_64`，请取消终端「使用 Rosetta 打开」并使用原生 arm64 Python 3.12。
 
 </details>
 
 <details>
-<summary>模型权重下载慢或校验失败，怎么手动补齐？</summary>
+<summary>模型下载慢、失败，或者想用离线模型包？</summary>
 
-关闭道场，在项目根目录用 PowerShell 补齐完整模型包。
+先关掉道场，在项目根目录运行下面命令即可单独补齐/修复模型文件（已下载完的好文件会自动跳过）：
 
 ```powershell
+# Windows
 .\.venv\Scripts\python.exe auto_update.py --weights-only
 ```
 
-更新器先核对 `SHA256SUMS` 的固定摘要，再逐文件修复。离线安装请将完整的 3.0 发布包放入 `models/satori-3.0/`，保留两份许可证。
+```bash
+# macOS
+.venv/bin/python auto_update.py --weights-only
+```
+
+**使用离线包时**：请把对应平台的模型文件解压到下面目录，让 `SHA256SUMS` 直接放在该目录里（`BUNDLE_SHA256.txt` 留在目录外）：
+- Windows：`models/satori-3.1/`
+- macOS：`models/satori-3.1-macos-arm64/`
+
+若 macOS 提示拦截离线模型文件，确认来源可信后，在项目根目录执行：
+
+```bash
+xattr -dr com.apple.quarantine models/satori-3.1-macos-arm64
+```
 
 </details>
 
 <details>
-<summary>装了 GPU 版却还是显示 CPU，怎么检查？</summary>
+<summary>Windows 装了 GPU 版，为什么界面还是显示 CPU？</summary>
 
-在项目根目录跑一句 `.\.venv\Scripts\python.exe -c "import torch; print(torch.version.cuda, torch.cuda.is_available())"`。如果第一个打印出来是 `None`，说明不小心装成 CPU 版 PyTorch 了，跑下面这条单独重装一下就行：
+在项目根目录的 PowerShell 里运行：
+
+```powershell
+.\.venv\Scripts\python.exe -c "import torch; print(torch.version.cuda, torch.cuda.is_available())"
+```
+
+- 如果第一个结果是 `None`，说明装成了 CPU 版 PyTorch，重装 GPU 版即可：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cu128
 ```
 
-如果前面有 CUDA 版本号但后面是 `False`，检查一下 NVIDIA 显卡驱动是否需要更新；也可以去 [PyTorch 官网选择器](https://pytorch.org/get-started/locally/) 挑一个适配自己显卡的 CUDA 版本。
+- 如果第一个有版本号但第二个是 `False`，请更新 NVIDIA 显卡驱动，或去 [PyTorch 官网](https://pytorch.org/get-started/locally/) 选匹配你显卡的版本。
 
 </details>
 
 <details>
-<summary>打不开道场页面、点安装没反应，或者雀魂里看不到「王」字？</summary>
+<summary>打不开道场页面、点安装变成下载文件，或雀魂里看不到「王」字？</summary>
 
-- **页面打不开**：先看黑框里有没有出现「就绪」；如果已经就绪，检查是不是不小心开了两个道场窗口（8765 端口被占），或者代理软件没有把 `127.0.0.1` 加入直连。更新后如果排版怪怪的，按 `Ctrl + F5` 强刷一下。
-- **点安装链接变成了下载文件**：回第一步确认篡改猴已启用且打开了「允许用户脚本」。也可以打开篡改猴管理面板 → 实用工具 → 从文件导入，手动选中项目里的 `integrations/konten-dojo.user.js`。
-- **雀魂里没看到金色「王」字，或显示离线**：确认篡改猴里已启用脚本并刷新雀魂；离线时检查浏览器有没有拦截访问本地端口，点一下浮窗右上角的「↻」重连。记得打开一局**已结束**的四麻回放，助手才会开始解析哦。
-- **以后脚本有更新怎么办**：本地直装的版本同样支持自动更新提示，浮窗顶部弹出「本地一键更新」时点一下确认就行。
-
-</details>
-
-<details>
-<summary>老版本怎么升级、迁移旧牌谱，或者更新失败了怎么修？</summary>
-
-升级前建议顺手把 `replays/` 和 `data/replays/` 复制一份备个底，然后直接双击 `启动魂天道场.bat` 即可，打开牌谱页时会自动把旧目录里的牌谱迁过来（短时间内重复启动，或你自己改过代码时，会自动跳过更新）。
-
-如果遇到文件缺失或更新卡死，先关掉道场，确认电脑上有 Git 且项目里有 `.venv`，再双击根目录的 **`更新失败修复.bat`**。
-
-修复会把本地 `main` 分支同步到远端版本。自己改过代码或有本地提交时，请先备份。已有 Git 历史的目录会把已跟踪文件的未提交修改存入 Git stash，可用 `git stash list` 查看。
-
-如果你是解压安装，或者目录缺少 `.git`，修复时会保留与远端内容一致的程序文件，并补齐缺失的文件。遇到同名文件内容不同，脚本会停止。请先把列出的文件移到项目目录外备份，再重新运行修复脚本。
+- **页面打不开**：确认黑框/终端里已显示「就绪」，检查是不是开了两个道场窗口（8765 端口被占），或代理软件没把 `127.0.0.1` 设为直连。更新后排版错位请按 `Ctrl + F5`（Mac 为 `Cmd + Shift + R`）强刷。
+- **点安装链接变成了下载文件**：回第一步确认篡改猴已启用并开启了「允许用户脚本」；也可在篡改猴管理面板 → 实用工具 → 从文件导入 `integrations/konten-dojo.user.js`。
+- **雀魂里看不到「王」字 / 显示离线**：刷新雀魂网页版，或点浮窗右上角「↻」重连。记得打开一局**已结束**的四麻回放才会开始复盘。
 
 </details>
 
 <details>
-<summary>怎么手动指定 CPU / GPU、线程数或关闭 CUDA Graph？</summary>
+<summary>自动更新卡住了怎么修复？（Windows）</summary>
 
-平时让道场自动挑设备就行。如果想手动微调，在项目根目录打开 PowerShell，设好环境变量后再在同一个窗口里启动道场（以切到 CPU 为例）：
+先关掉道场，确认已安装 Git 且项目里有 `.venv`，然后双击根目录的 **`更新失败修复.bat`**。
+
+脚本会把本地 `main` 同步到远端最新代码（已跟踪文件的本地修改会先存入 Git stash，可用 `git stash list` 查看）。如果是解压安装、缺少 `.git` 目录，遇到同名文件内容冲突时会安全停下并提示你先移出备份。
+
+</details>
+
+<details>
+<summary>进阶：手动指定 CPU / GPU、线程数或关闭 CUDA Graph</summary>
+
+日常使用保持默认自动即可。想手动微调可在项目根目录的 PowerShell 中设置环境变量再启动（以切到 CPU 为例）：
 
 ```powershell
 $env:SATORI_DEVICE = "cpu"
@@ -156,17 +223,24 @@ $env:SATORI_ENCODE_WORKERS = "4"
 .\启动魂天道场.bat
 ```
 
-- `SATORI_DEVICE` 默认 `auto`，优先使用可用的 CUDA。填 `cpu`（或 `dll`）使用 CPU DLL，填 `cuda` 尝试使用 GPU，初始化失败时回退到 CPU。
-- `SATORI_ENCODE_WORKERS` 可设为 `1` 到 `16`，分别设置评分和推演两个编码线程池的线程数。未设置或值无效时按 CPU 核心数自动选择。
-- 遇到 CUDA Graph 报错时，可在启动前执行 `$env:SATORI_NO_CUDAGRAPH = "1"`，关闭全局实时决策和何切推演的 CUDA Graph，仍可使用 GPU。
+- `SATORI_DEVICE`：默认 `auto`（N 卡优先 CUDA，否则原生 CPU）；填 `cpu` / `dll` 强制走 CPU。
+- `SATORI_ENCODE_WORKERS`：`1`–`16`，控制评分和推演的编码线程数。
+- `SATORI_NO_CUDAGRAPH`：遇到 CUDA Graph 报错时设为 `"1"`，关闭图捕获但继续使用 GPU。
 
 </details>
 
 <details>
 <summary>怎么导入天凤牌谱、备份存档，或给旧牌谱补算妙手率？</summary>
 
-复盘天凤牌谱很简单：直接把链接或 log ID 粘到「牌谱」页顶部输入框，点「复盘」就行。旧牌谱如果还没统计妙手率，旁边会有「补算」按钮，点一下就能补齐。
+- **天凤复盘**：把链接或 log ID 直接粘进「牌谱」页顶部输入框，点「复盘」。
+- **补算 / 重评**：旧牌谱缺评分或想升级到 Satori 3.1 口径，直接点「补算」/「重评」。
+- **备份存档**：选中单行可导出单份；取消选中点「导出全部牌谱」可打包成一个 JSON，也可以直接复制 `data/replays/` 文件夹。
 
-想备份的话，选中单行可以单独导出，取消选择后点「导出全部牌谱」就能打成一个 JSON 包，换新电脑直接整包导回；也可以直接拷贝 `data/replays/` 文件夹。
+</details>
+
+<details>
+<summary>全局的「古玉金印」都有哪些动效？</summary>
+
+四家的吃碰杠、立直都会落下古玉金印，杠宝牌 3D 翻面，立直棒滑入并浮出 `-1000`，最新弃牌高亮，首次听牌或振听会有轻呼吸提示。和牌结算前先展示 800ms 荣和朱砂印 / 自摸墨玉印（双响、三响同步落印），流局以银灰印宣告；满贯及以上落下鎏金横印，里宝牌逐张翻面，终局点亮首位。
 
 </details>

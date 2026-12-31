@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const context = vm.createContext({SATORI_DISPLAY_NAME: "Satori 3.0", SATORI_MODEL_TAG: "satori-3.0"});
+const context = vm.createContext({SATORI_DISPLAY_NAME: "Satori 3.1", SATORI_MODEL_TAG: "satori-3.1"});
 const css = fs.readFileSync(__dirname + "/../frontend/css/panel.css", "utf8");
 const palette = {
   "play-top":"#f5c26b", "play-good":"#6ee7b7", "play-mid":"#d5e6de", "play-poor":"#f2a379",
@@ -101,7 +101,7 @@ assert.match(list.innerHTML, /-0\.085 pt/);
 assert.doesNotMatch(list.innerHTML, /ΔQ|-42/);
 delete seats[0].bads[0].relative_pt;
 context.renderPaipuLibrary();
-assert.equal(list.innerHTML.match(/旧版模型记录 · 请点击「重评」使用 Satori 3.0 更新/g).length,2);
+assert.equal(list.innerHTML.match(/旧版模型记录 · 请点击「重评」使用 Satori 3.1 更新/g).length,2);
 assert.doesNotMatch(list.innerHTML, /pl-loss/);
 context.setPaipuLibFilter("puzzle");
 assert.doesNotMatch(list.innerHTML, /pl-averages/);

@@ -344,11 +344,11 @@ class PlayerState(AbstractContextManager):
             return result
         if len(current) == 1:
             self._advance_hand(current[0], self._ron_offered(self.last_decision))
-            return session.feed(current, need_outcome=outcome)
+            return session.feed(current, outcome=outcome)
         tracker = _RonTracker(session.projector, self)
         session.projector = tracker
         try:
-            return session.feed(current, need_outcome=outcome)
+            return session.feed(current, outcome=outcome)
         finally:
             session.projector = tracker.projector
 

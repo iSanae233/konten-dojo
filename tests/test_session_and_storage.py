@@ -61,7 +61,7 @@ class StorageRecoveryTests(unittest.TestCase):
         self.addCleanup(redirect.stop)
 
     def snapshot(self):
-        return store.save_dojo_snapshot({"model": "satori-3.0"}, "puzzle")
+        return store.save_dojo_snapshot({"model": "satori-3.1"}, "puzzle")
 
     def files(self):
         return {p: p.read_bytes() for p in self.current.rglob("*") if p.is_file()}
@@ -92,15 +92,19 @@ class StorageRecoveryTests(unittest.TestCase):
             self.assertEqual(self.files(), before)
 
     def test_import_metadata_published_in_one_commit(self):
-        mistakes = dict(kind="mistake_set", model_tag="satori-3.0", source="majsoul", room="room",
+        mistakes = dict(kind="mistake_set", model_tag="satori-3.1", source="majsoul", room="room",
                         pov_seat=0, player_name="test", is_hanchan=True, wall_mode="original",
                         wall_provenance="original", items=[dict(round_idx=0, ev_idx=1)],
                         rounds=[dict(events=[dict(type="start_kyoku"), dict(type="tsumo")])])
+        old = dict(mistakes, model_tag="satori-3.0", items=[dict(mistakes["items"][0], q_loss=2, best="1m")])
+        restored = store.mistake_job(old)
+        self.assertEqual(restored["items"], mistakes["items"])
+        self.assertEqual(restored["review_seats"], [])
         with (patch.object(server, "_paipu_cache", OrderedDict()),
               patch.object(server, "get_puzzle_bank"), patch.object(server.SatoriModel, "get"),
               patch.object(server, "load_paipu_bytes", return_value={}),
               patch.object(server, "evaluate_all_seats", side_effect=lambda *a, **kw: review())):
-            for category, payload in (("play", {"model": "satori-3.0"}), ("puzzle", {"model": "satori-3.0"}),
+            for category, payload in (("play", {"model": "satori-3.1"}), ("puzzle", {"model": "satori-3.1"}),
                                       ("mistake_set", mistakes), ("majsoul", json.loads(RAW))):
                 with self.subTest(category=category):
                     req = server.SavePaipuReq(category=category, payload=payload, starred=True, tags=["tag", "tag"])

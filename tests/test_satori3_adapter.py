@@ -1,4 +1,4 @@
-"""Pass 1. Set DOJO_MODEL_TEST=1 for the DLL and DOJO_CUDA_TEST=1 for hardware parity."""
+"""Set DOJO_MODEL_TEST=1 for native inference and DOJO_CUDA_TEST=1 for hardware parity."""
 from contextlib import contextmanager
 from copy import deepcopy
 import os
@@ -13,11 +13,14 @@ from riichienv import ActionType as AT, RiichiEnv
 from backend.ai import bundle
 from backend.ai.satori_actions import decode_actions, resolve_actual, resolve_legal
 from backend.ai.satori_batch import RolloutScheduler
+from backend.ai.satori_config import torch_available
 from backend.ai.satori_engine import SatoriModel
 from backend.ai.satori_identity import MODEL_DIR, MODEL_TAG
 from backend.ai.satori_live_runner import live_runner
 from backend.ai.satori_scoring import decision_loss, grade_q, normalize_decision
 from backend.ai.satori_state import PlayerState, visible_event
+
+HAS_TORCH = torch_available()
 
 
 def _sample():
@@ -49,6 +52,7 @@ def _obs(*actions):
 
 
 class RuntimeConfigTests(unittest.TestCase):
+    @unittest.skipUnless(HAS_TORCH, "requires PyTorch")
     @patch.dict(os.environ, SATORI_NO_CUDAGRAPH="0")
     def test_live_capture_and_replay_contexts(self):
         import torch as runtime
@@ -124,6 +128,11 @@ class RuntimeConfigTests(unittest.TestCase):
 
 class BundleTests(unittest.TestCase):
     def test_pin_and_payload_before_execution(self):
+        if not bundle.BUNDLE_SHA256:
+            with patch.object(bundle, "_loader") as loader, self.assertRaisesRegex(ValueError, "发布摘要尚未固定"):
+                bundle.load_bundle()
+            loader.assert_not_called()
+            return
         sources = bundle.validate_metadata(MODEL_DIR)
         self.assertIn("satori3_engine.py", sources)
         with patch.object(bundle, "_loader") as loader:
@@ -140,7 +149,8 @@ class BundleTests(unittest.TestCase):
                 bundle.load_bundle()
             loader.assert_not_called()
 
-    def test_missing_allocator_limit_api_falls_back_before_cuda_allocation(self):
+    @patch("backend.ai.bundle.torch_available", return_value=True)
+    def test_missing_allocator_limit_api_falls_back_before_cuda_allocation(self, _available):
         for missing in ("get_per_process_memory_fraction", "set_per_process_memory_fraction"):
             runtime, loader = MagicMock(), Mock()
             runtime.cuda.get_device_capability.return_value = (8, 0)
@@ -270,6 +280,7 @@ class _Session:
 
 
 class StateTests(unittest.TestCase):
+    @unittest.skipUnless(HAS_TORCH, "requires PyTorch")
     def test_idle_live_sessions_are_exclusive_reset_and_bounded(self):
         def open_session(seat, bot):
             session = _Session()
@@ -344,6 +355,7 @@ class StateTests(unittest.TestCase):
 
 
 class SchedulerTests(unittest.TestCase):
+    @unittest.skipUnless(HAS_TORCH, "requires PyTorch")
     def test_direct_lazy_step_uses_protected_allocation(self):
         import torch
         from contextlib import nullcontext
@@ -463,6 +475,7 @@ class SchedulerTests(unittest.TestCase):
                 self.assertIs(first, second)
         self.assertIsNot(calls[0][0][0], calls[1][0][0])
 
+    @unittest.skipUnless(HAS_TORCH, "requires PyTorch")
     def test_graph_capture_and_inputs_escape_outer_inference_mode(self):
         import torch
         engine = NS(device="cuda", bot="C", create_batch_runner=Mock())
@@ -487,6 +500,7 @@ class SchedulerTests(unittest.TestCase):
             inputs.assert_called_once_with(96)
             self.assertTrue(torch.is_inference_mode_enabled())
 
+    @unittest.skipUnless(HAS_TORCH, "requires PyTorch")
     def test_graph_failure_retries_eager_once_and_stays_eager(self):
         for error in (RuntimeError("capture failed"), AssertionError("graph validation")):
             engine = NS(device="cuda", bot="C", create_batch_runner=Mock())
@@ -504,6 +518,7 @@ class SchedulerTests(unittest.TestCase):
                                   for c in engine.create_batch_runner.call_args_list],
                                  [(96, True), (96, False), (96, False)])
 
+    @unittest.skipUnless(HAS_TORCH, "requires PyTorch")
     def test_graph_fatal_errors_propagate_and_oom_shrinks(self):
         import torch
         with RolloutScheduler(NS(device="cuda", bot="C"), use_cuda_graph=True) as lane:
@@ -614,6 +629,7 @@ class SchedulerTests(unittest.TestCase):
                   cuda=NS(OutOfMemoryError=MemoryError, empty_cache=Mock()))
         calls = []
         def forward(cells, masks, need_outcome):
+            self.assertIs(need_outcome, False)
             calls.append(len(cells))
             if len(cells) > 3:
                 raise MemoryError()
@@ -641,6 +657,7 @@ class SchedulerTests(unittest.TestCase):
         runner.step_batch.side_effect = lambda c, m, **kw: dict(logits=m, probabilities=m)
         engine.model = Mock()
         def compact(rings, cells, masks, **kwargs):
+            self.assertIs(kwargs["with_outcome"], False)
             return NS(logits=masks, probabilities=masks)
         engine.model.advance_batch.side_effect = compact
         runner.rings = [None]*4
@@ -750,7 +767,7 @@ def _policy(result):
     return {a["action_id"]: a["policy_prob"] for a in result["actions"]}
 
 
-@unittest.skipUnless(os.getenv("DOJO_MODEL_TEST") == "1", "host DLL required")
+@unittest.skipUnless(os.getenv("DOJO_MODEL_TEST") == "1", "native bundle required")
 class HardwareTests(unittest.TestCase):
     def test_east_four_projection_live_review_and_batches(self):
         from contextlib import closing
@@ -812,6 +829,12 @@ class HardwareTests(unittest.TestCase):
         with SatoriModel(device="cpu") as model:
             self.assertEqual((model.device, model.bot), ("cpu", "C"))
             direct = model.evaluate_history(events, 0)
+            fast = model.evaluate_history(events, 0, need_outcome=False)
+            self.assertTrue(direct["metadata"]["outcome"])
+            self.assertFalse(fast["metadata"]["outcome"])
+            self.assertIsNone(fast["value_dist"])
+            self.assertEqual(_policy(direct), _policy(fast))
+            self.assertEqual(direct["best_action_id"], fast["best_action_id"])
             self.assertIsNone(model.evaluate_history(events[-1:], 0))
             changed = deepcopy(events)
             start = next(e for e in changed if e["type"] == "start_kyoku")
@@ -884,7 +907,7 @@ class HardwareTests(unittest.TestCase):
                         next(shards)
                     self.assertIsNone(s._runner)
 
-    @unittest.skipUnless(os.getenv("DOJO_CUDA_TEST") == "1", "host CUDA required")
+    @unittest.skipUnless(HAS_TORCH and os.getenv("DOJO_CUDA_TEST") == "1", "host CUDA required")
     @patch.dict(os.environ, SATORI_NO_CUDAGRAPH="0")
     def test_cuda_bf16_parity_and_graph(self):
         import torch

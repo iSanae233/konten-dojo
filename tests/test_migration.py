@@ -2,20 +2,24 @@
 import hashlib
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
 import auto_update
+from backend.ai.satori_identity import platform_bundle_spec
 from backend.replay import paipu_store
 
 
 class MigrationTests(unittest.TestCase):
     def test_updater_uses_current_calibration_pin(self):
-        self.assertEqual(auto_update.bundle.BUNDLE_SHA256, "8638c2fcec37f0ec411faebbac2068e2b9981a89cab4362454b94e25f2b92db0")
+        self.assertEqual((auto_update.RELEASE_TAG, auto_update.bundle.BUNDLE_SHA256), platform_bundle_spec())
+        self.assertTrue(auto_update.RELEASE_BASE.endswith("/" + auto_update.RELEASE_TAG))
 
     def test_ensure_satori_weights_mirror_fallback_and_sha256(self):
-        files = {"engine.py": b"# trusted", "libmikiri_c.dll": b"dll",
+        native = "libmikiri_c.dylib" if sys.platform == "darwin" else "libmikiri_c.dll"
+        files = {"engine.py": b"# trusted", native: b"native",
                  "riichi-4p-2613.safetensors": b"weights", "MODEL-LICENSE.txt": b"license"}
         manifest = "".join(f"{hashlib.sha256(data).hexdigest()}  {key}\n"
                            for key, data in files.items()).encode()
@@ -29,7 +33,7 @@ class MigrationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
                 auto_update.bundle, "BUNDLE_SHA256", hashlib.sha256(manifest).hexdigest()):
-            folder = Path(tmp) / "satori-3.0"
+            folder = Path(tmp) / auto_update.RELEASE_TAG
             self.assertTrue(auto_update.ensure_satori_weights(folder, download))
             self.assertTrue(attempts[0].endswith("/SHA256SUMS"))
             self.assertIn("gh-proxy.com", attempts[1])
@@ -39,17 +43,17 @@ class MigrationTests(unittest.TestCase):
             attempts.clear()
             self.assertTrue(auto_update.ensure_satori_weights(folder, download))
             self.assertFalse(attempts)
-            (folder / "libmikiri_c.dll").write_bytes(b"corrupt")
+            (folder / native).write_bytes(b"corrupt")
             self.assertTrue(auto_update.ensure_satori_weights(folder, download))
-            self.assertEqual(attempts, [auto_update.RELEASE_MIRROR + "/libmikiri_c.dll"])
+            self.assertEqual(attempts, [auto_update.RELEASE_MIRROR + "/" + native])
 
     def test_ensure_satori_weights_rejects_bad_sha256(self):
         def invalid(url, dest, label):
             self.assertEqual(label, "SHA256SUMS")
             dest.write_bytes(b"wrong-content")
 
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp) / "satori-3.0"
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(auto_update.bundle, "BUNDLE_SHA256", "1"*64):
+            folder = Path(tmp) / auto_update.RELEASE_TAG
             self.assertFalse(auto_update.ensure_satori_weights(folder, invalid))
             self.assertFalse(any(folder.iterdir()))
 
@@ -144,7 +148,8 @@ class MigrationTests(unittest.TestCase):
                 self.assertFalse(auto_update.check_git_update())
             self.assertFalse(stamp.exists())
 
-        with mock.patch.object(auto_update, "check_git_update", return_value=True), \
+        with mock.patch.object(auto_update.bundle, "BUNDLE_SHA256", "1"*64), \
+             mock.patch.object(auto_update, "check_git_update", return_value=True), \
              mock.patch.object(auto_update.subprocess, "run", return_value=mock.Mock(returncode=0)) as sp_run, \
              mock.patch.object(auto_update, "ensure_satori_weights") as ensure_w:
             auto_update.main([])

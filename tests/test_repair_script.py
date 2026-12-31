@@ -117,6 +117,7 @@ class RepairScriptTests(unittest.TestCase):
         self.repair(0)
         self.assertEqual(self.git("symbolic-ref", "--short", "HEAD"), "main")
         with (mock.patch.object(auto_update, "ROOT", self.root),
+              mock.patch.object(auto_update.bundle, "BUNDLE_SHA256", "1"*64),
               mock.patch.object(auto_update, "_sync_requirements"),
               mock.patch.dict(os.environ, self.env, clear=True)):
             self.assertEqual(auto_update.main(["--sync-deps"]), 0)

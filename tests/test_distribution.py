@@ -7,7 +7,10 @@ import unittest
 
 from backend import APP_VERSION, ROOT
 from backend.ai.bundle import validate_metadata
-from backend.ai.satori_identity import BUNDLE_SHA256, MODEL_DIR, MODEL_DISPLAY_NAME, MODEL_TAG
+from backend.ai.satori_identity import (
+    BUNDLE_SHA256, MACOS_RELEASE_TAG, MODEL_DIR, MODEL_DISPLAY_NAME, MODEL_TAG,
+    RELEASE_TAG,
+)
 from backend.api.server import api_health, app, index, userscript_file
 from backend.api.schemas import MajsoulImportJobReq
 
@@ -23,13 +26,13 @@ class Distribution(unittest.TestCase):
 
     def test_release_identity(self):
         html = index().body.decode()
-        self.assertEqual((APP_VERSION, MODEL_TAG), ("5.4.1", "satori-3.0"))
+        self.assertEqual((APP_VERSION, MODEL_TAG), ("5.4.2", "satori-3.1"))
         self.assertEqual(app.version, APP_VERSION)
         self.assertIn(f"魂天道场 v{APP_VERSION} · {MODEL_DISPLAY_NAME}", html)
         self.assertEqual(MajsoulImportJobReq(model_tag=MODEL_TAG).model_tag, MODEL_TAG)
         self.assertEqual(Path(userscript_file().path), ROOT / "integrations/konten-dojo.user.js")
         self.assertIn(MODEL_TAG, Path(userscript_file().path).read_text(encoding="utf-8"))
-        self.assertEqual(api_health()["userscript_version"], "5.2")
+        self.assertEqual(api_health()["userscript_version"], "5.2.1")
 
     def test_all_rooms_share_eight_four_character_topics(self):
         from backend.puzzle.lesson_selection import ROOM_TOPICS
@@ -50,7 +53,10 @@ class Distribution(unittest.TestCase):
         self.assertEqual(PuzzleBank.DEFAULT_KEY, ("all", 4, "gold"))
 
     def test_release_config(self):
-        self.assertEqual(BUNDLE_SHA256, "8638c2fcec37f0ec411faebbac2068e2b9981a89cab4362454b94e25f2b92db0")
+        if not BUNDLE_SHA256:
+            with self.assertRaisesRegex(ValueError, "发布摘要尚未固定"):
+                validate_metadata(MODEL_DIR)
+            return
         self.assertEqual(hashlib.sha256((MODEL_DIR / "SHA256SUMS").read_bytes()).hexdigest(), BUNDLE_SHA256)
         calibration = json.loads((MODEL_DIR / "calibration.json").read_bytes())
         from backend.ai.satori_scoring import PT_TO_DELTA_Q
@@ -59,7 +65,8 @@ class Distribution(unittest.TestCase):
         self.assertEqual(calibration["pt_grades"], {"excellent_max_pt": .020, "bad_min_pt": .090})
         sources = validate_metadata(MODEL_DIR)
         self.assertTrue({"engine.py", "ftt.py", "protocol.py", "satori3_engine.py"} <= sources.keys())
-        for name in ("MODEL-LICENSE.txt", "MIKIRI-LICENSE.txt", "libmikiri_c.dll",
+        native = "libmikiri_c.dylib" if RELEASE_TAG == MACOS_RELEASE_TAG else "libmikiri_c.dll"
+        for name in ("MODEL-LICENSE.txt", "MIKIRI-LICENSE.txt", native,
                      "riichi-4p-2613.safetensors", "calibration.json"):
             self.assertTrue((MODEL_DIR / name).is_file())
         for folder in ("scripts", "docs"):

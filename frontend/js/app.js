@@ -580,8 +580,9 @@ async function applyImportedJson(data, targetTab = null) {
   // Replay-backed imports need a server decision prefix for public sampling.
   const model = data.model_tag ?? data.model;
   const legacy = !model || ["Satori 2.0", "satori-2.0"].includes(model);
+  const previous = ["satori-3.0", "Satori 3.0"].includes(model);
   const rawOpts = (data.schema === "konten-dojo-v3" || (legacy && data.schema === "konten-dojo-v2"))
-      && (legacy || model === SATORI_MODEL_TAG)
+      && (legacy || previous || model === SATORI_MODEL_TAG)
       && Array.isArray(data.satori_options) ? data.satori_options : [];
   // Only use the archived Q ordering when the file lacks native placement values.
   const scoreKey = !legacy && rawOpts.every(o => Number.isFinite(o?.relative_pt)) ? "relative_pt" : "q";
@@ -700,7 +701,7 @@ async function applyImportedJson(data, targetTab = null) {
     pushPuzzleToHistory();
     renderPuzzle();
 
-    showToast(legacy ? "旧版评分 · 只读查看" : `已导入何切：${board.round_label} 第 ${pzData.turn} 巡`);
+    showToast(legacy || previous ? "旧版评分 · 只读查看" : `已导入何切：${board.round_label} 第 ${pzData.turn} 巡`);
     return;
   }
 

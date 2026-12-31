@@ -1,9 +1,10 @@
-"""Satori 3.0 facade. Importing this module never opens the DLL or CUDA."""
+"""Satori 3.1 facade. Importing this module never loads the native library or CUDA."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 import json
 import math
 import random
+import sys
 from threading import RLock
 from weakref import WeakSet
 
@@ -120,7 +121,8 @@ class SatoriModel(AbstractContextManager):
         self._east_engine = engine_for_mode(self.engine, True)
         self.bot, self.device = self.engine.bot, self.engine.device
         self.is_cuda = self.device == "cuda"
-        self.device_label = "CUDA BF16" if self.is_cuda else "CPU DLL"
+        cpu_label = "CPU Accelerate" if sys.platform == "darwin" else "CPU DLL"
+        self.device_label = "CUDA BF16" if self.is_cuda else cpu_label
         workers = encode_workers()
         self.hw_profile = {"batch_rounds": 24 if self.is_cuda else 8,
                            "rollout_chunk_cap": 24 if self.is_cuda else 4,
@@ -290,7 +292,7 @@ class SatoriModel(AbstractContextManager):
             for (state, actor, difficulty), rng in zip(items, streams, strict=True):
                 if state.engine is not self.engine or actor != state.seat:
                     raise ValueError("Foreign state or seat")
-                decision = state.decision(False)
+                decision = state.decision(need_outcome=False)
                 results.append(_choose(decode_actions(decision), difficulty, rng) if decision else None)
         return results
 

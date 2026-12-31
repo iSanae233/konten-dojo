@@ -64,9 +64,11 @@ async function run(browser) {
   for (const label of await box.locator(".pz-points .pz-outcomes").evaluateAll(nodes => nodes.map(n => n.title)))
     assert.match(label,/立直·高打.*立直·速和.*默听和.*副露·高打.*副露·速攻/);
   assert.doesNotMatch(await box.innerText(),/80盘|AI 预估/);
-  const risks = await page.evaluate(() => pzData.ranked.slice(0,4).map(o => o.p_deal_in_now));
-  assert.equal(await card.locator(".pz-cut-risk").count(),
-    risks.filter(Number.isFinite).length);
+  const risks = await page.evaluate(() => [pzData.ranked[0], comparisonMove(pzData, getPickedOptionObj())]
+    .map(o => rateText(o.p_deal_in_now) || "—"));
+  const riskCard = box.locator(".pz-public-metric").filter({hasText:"即铳率"}).locator("strong");
+  for (const risk of risks) assert.ok((await riskCard.innerText()).includes(risk));
+  assert.equal(await card.locator(".pz-cut-risk").count(), 0);
   assert.equal(await card.locator(".pz-comparison > .pz-radar + .pz-public-box").count(),1);
   assert.deepEqual(await card.locator(".pz-radar text").evaluateAll(nodes=>nodes.map(n=>n.lastChild.textContent)),[..."速和番防避形"]);
   await card.locator(".pz-score-row").nth(1).click();

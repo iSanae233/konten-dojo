@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/logo.svg" width="54" alt="魂天道场" />
-  <h1>魂天道场 (Konten Dojo) <code>v5.4.1</code></h1>
-  <p>本地日麻决策训练、1v3 人机对弈与雀魂 / 天凤赛后复盘工作台（基于 Satori 3.0）</p>
+  <h1>魂天道场 (Konten Dojo) <code>v5.4.2</code></h1>
+  <p>本地日麻决策训练、1v3 人机对弈与雀魂 / 天凤赛后复盘工作台（基于 Satori 3.1）</p>
   <p>
     <strong>简体中文</strong> ·
     <a href="README_JA.md">日本語</a>
@@ -12,62 +12,52 @@
   </p>
 </div>
 
-魂天道场包含 **本地 AI 道场** 与 **魂天道场·雀魂助手 v5.2**，按顺序完成下面 3 步就能一起用上练牌与赛后复盘。
+魂天道场包含 **本地 AI 道场** 与 **魂天道场·雀魂助手 v5.2.1**，支持 **Windows** 与 **macOS（Apple Silicon）**，按下面 3 步就能一起用上练牌与赛后复盘。
 
-> **v5.4.1**　全链路修复东风场（东风战）被按半庄评估的问题，打通全局、牌谱复盘、转何切、500 盘推演与终局教学。
+> **v5.4.2 · Satori 3.1**：新增 Apple Silicon（M1–M4）原生支持，**免装 PyTorch、CMake 和 Xcode**；Windows 与 macOS 同步升级 Mikiri `c1d6fb4f` 引擎并上线纯策略快路径（实测 CUDA 500 盘推演快 **1.64×**、单局快 **1.78×**、CPU 快 **1.22×**）。Windows 老用户保留 `models/satori-3.0/` 即可自动复用 49.1 MiB 旧权重，无需重下。
+>
+> *发布前状态：双平台 `Satori 3.1` 正式 Release 摘要待 CI 构建核对后固定；当前版本会安全拦截未认证的下载与加载。*
 
-## 安装与启动（Windows）
+## 快速安装与启动
 
-### 第一步　安装前置环境
+如果你是第一次接触命令行，推荐直接看手把手图文版：[**零基础安装教程（Windows / macOS）**](docs/GUIDE.md)。
 
-1. 下载 [Python 3.12](https://www.python.org/downloads/release/python-31210/) 的 **Windows installer (64-bit)**，勾选 `Add python.exe to PATH`，点击 **Install Now**。
-2. 安装 [Git for Windows](https://git-scm.com/downloads/win)，保持默认设置。安装后重新打开终端。
-3. 在玩雀魂的浏览器安装 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)。打开扩展管理页 → 篡改猴 → 详细信息 → 开启 **允许用户脚本**。
+### Windows（三步上手）
 
-### 第二步　逐条部署并启动魂天道场
-
-首次安装时，在有写入权限的文件夹中打开 **PowerShell**，按顺序**一次执行一条命令**（哪一步报错能直接看到，不用重头再来）：
-
-1. **下载代码**（国内镜像失败时可去掉链接里的 `https://gh-proxy.com/`）
+1. **装 3 个工具**：[Python 3.12（64-bit）](https://www.python.org/downloads/release/python-31210/)（**务必勾选 `Add python.exe to PATH`**）、[Git for Windows](https://git-scm.com/downloads/win)（默认安装）、浏览器插件 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)（在扩展详情中开启 **允许用户脚本**）。
+2. **逐条执行命令并启动**：在有写入权限的文件夹打开 **PowerShell**，一次复制一条：
 
 ```powershell
 git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git
-```
-
-2. **进入项目目录**
-
-```powershell
 cd konten-dojo
-```
-
-3. **创建虚拟环境**
-
-```powershell
 py -3.12 -m venv .venv
-```
-
-4. **安装 CUDA 版 PyTorch（仅 NVIDIA 独显选跑，CPU 通用版跳过这步）**
-
-```powershell
+# 仅 NVIDIA 独显执行下面这一条；CPU 或不确定显卡请跳过
 .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
-```
-
-5. **安装项目依赖**
-
-```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 
-安装成功后，打开新建的 `konten-dojo` 文件夹，双击 **`启动魂天道场.bat`**。启动时会检查更新，首次运行自动下载并校验 Satori 3.0 完整模型包。等黑框显示「就绪」，浏览器会打开 [本地道场](http://127.0.0.1:8765)。
+完成后双击 **`启动魂天道场.bat`**（首次运行会自动校验并下载 Satori 3.1 模型包；国内下载仓库慢时可去掉命令里的 `https://gh-proxy.com/`）。看到「就绪」且浏览器打开 [本地道场](http://127.0.0.1:8765) 就成功了，**使用期间保持黑框开着**。
 
-**使用期间保持黑框运行。** 以后直接双击同一个启动文件，无需重复部署。
+3. **装雀魂助手 v5.2.1**：道场启动后点击 [**本地一键直装**](http://127.0.0.1:8765/konten-dojo.user.js)（备用：[GitHub Pages](https://iqichen.github.io/konten-dojo/konten-dojo.user.js)）→ 点 **安装** → 刷新雀魂网页版，看到金色「王」字并显示 **本地在线** 即可。
 
-### 第三步　安装「魂天道场·雀魂助手 v5.2」
+### macOS（Apple Silicon，三步上手）
 
-1. 道场启动后，推荐直接点 [**本地一键直装**](http://127.0.0.1:8765/konten-dojo.user.js)（从本机读取安装包，不依赖外网）；备用在线入口为 [GitHub Pages 安装](https://iqichen.github.io/konten-dojo/konten-dojo.user.js)。
-2. 在篡改猴确认页点 **安装**，刷新雀魂网页版。看到金色「王」字浮窗并显示 **本地在线**，就全部搞定了。
+> 支持 M1 / M2 / M3 / M4 等 Apple Silicon Mac，走原生 CPU Accelerate，**无需 Xcode、CMake、PyTorch 或本地编译**。暂不支持 Intel Mac、Rosetta 和 MPS。
 
-遇到任何问题都可以看看 [零基础安装教程与常见问题](docs/GUIDE.md)，里面有逐条排查、模型校验、GPU 排错和旧版修复说明。
+1. **装 2 个工具**：[Python 3.12（macOS universal2）](https://www.python.org/downloads/release/python-31210/) 和浏览器插件 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/)（开启 **允许用户脚本**）。
+2. **创建环境并启动**：打开「终端」，依次执行（如提示缺少 Git，按系统弹窗安装即可）：
+
+```bash
+git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git
+cd konten-dojo
+python3.12 -m venv .venv
+```
+
+完成后双击文件夹里的 **`启动魂天道场.command`**（首次启动会自动安装精简依赖并下载校验 Mac 专用模型包）。以后双击即可启动。
+
+3. **装雀魂助手 v5.2.1**：同 Windows 第 3 步，点 [**本地一键直装**](http://127.0.0.1:8765/konten-dojo.user.js) 安装后刷新雀魂网页版。
+
+> 遇到任何卡点（下载慢、GPU 没启用、旧版升级、离线包被系统拦截等）→ [**零基础教程与常见问题**](docs/GUIDE.md)
 
 ## 核心板块
 
@@ -78,7 +68,7 @@ py -3.12 -m venv .venv
 - **四房间分级与七大专项**：顶部房间下拉框展开为 **银之间 / 金之间（默认）/ 玉之间 / 王座之间**（收起显示 `银 / 金 / 玉 / 王座`），四个段位均开放 **综合演练** 与 **牌理手筋 · 速攻打点 · 副露抉择 · 立直决断 · 押引攻防 · 弃和避铳 · 终局顺位** 七大专项，支持 **4选1 / 2选1 / 实战自选**（副露抉择自动切换为 2选1）。
 
 - **切牌前后都能看进张。** 悬停手牌即可预览向听数、进张枚数和退向提示，听牌时显示听牌张、余枚与振听状态。新题触发牌轻轻脉冲，作答时古玉金印快速落下，不必等动画结束再切题。
-- **看懂推荐。** Satori 3.0 按 C 策略的原生损失分档，≤ 0.014 pt 为妙手，≥ 0.070 pt 为恶手，其余为本手。旧存档缺少相对 pt 时沿用 ΔQ 的 0.25 / 1.25 分界。
+- **看懂推荐。** Satori 3.1 按 C 策略的原生损失分档，≤ 0.014 pt 为妙手，≥ 0.070 pt 为恶手，其余为本手。旧存档缺少相对 pt 时沿用 ΔQ 的 0.25 / 1.25 分界。
 - **先看取舍，按需模拟。** 作答即显示六维微光图（速·和·番·防·避·形）、攻防净差与拆解、和牌率与均点、即铳率与均损、向听数与均待/进张，以及五色和牌路线分布条。点击「模拟500盘」可在相同公开条件下配对模拟首选与你的选择。选中首选时对照次选。
 - **看路线和结局。** 500盘模拟同时展示去极值收支、本局放铳率、配对胜平负与五色结局构成条，展开「立直与顺位」抽屉可查立直、副露、顺位变化与流局听牌率。
 
@@ -90,7 +80,7 @@ py -3.12 -m venv .venv
 - **古玉金印。** 自家（0 号位）吃、碰、杠、立直均有印章。杠宝牌 3D 翻面，立直棒落下浮出 `-1000`，最新弃牌高亮，听牌或振听时有轻微呼吸提示。
 - **结算演出。** 荣和朱砂印、自摸墨玉印在结算前展示 800ms，高亮放铳牌、抢杠牌或自摸牌，多响同步落印，流局以银灰印宣告。满贯及以上显示鎏金横印，里宝牌逐张翻面，终局点亮首位。
 
-### 3. 牌谱与魂天道场·雀魂助手 v5.2
+### 3. 牌谱与魂天道场·雀魂助手 v5.2.1
 
 ![雀魂助手赛后复盘示例](docs/review.jpg)
 
@@ -101,9 +91,9 @@ py -3.12 -m venv .venv
 
 - *命令行工具*：仓库另附 `python -m backend.replay.review_paipu`（终端逐局复盘）与 `python -m backend.analysis.sim_turn`（单巡 500 盘蒙特卡洛验算）。
 
-### 4. Satori 3.0 · 读懂每一打
+### 4. Satori 3.1 · 读懂每一打
 
-- **双后端**　Miai / Mikiri FTT 按行动席可见的牌谱逐步推理，默认采用 C 避四策略。支持 PyTorch BF16 CUDA 与官方 C++ DLL，显卡不可用时自动切换至 CPU。
+- **推理后端**　Miai / Mikiri FTT 按行动席可见的牌谱逐步推理，默认采用 C 避四策略。Windows 优先使用 PyTorch BF16 CUDA，显卡不可用时切换至 CPU DLL。Apple Silicon 使用 CPU Accelerate。纯动作推演跳过结果预测，对局提示、复盘、何切评分和危险度展示保留完整输出。
 - **六维微光雷达**　道场按向听、进张与听口计算速、形，模型提供和、番、防、避。六轴固定 0–100 分，全站采用统一指数操作分曲线与四档色阶（≥85 金 / ≥75 绿 / ≥62 白 / <62 红）。立直与宣言牌共同评价，牌桌常驻三家警戒条、放铳均损与手牌 3 档即铳危条，右侧展示五色和牌路线分布条。
 - **模型署名**　[Miai Mahjong by nanomena](https://riichi.miai.moe/) · Copyright (c) 2026 nanomena。原始权重遵循 [Miai Model License 1.0](models/satori-3.0/MODEL-LICENSE.txt)，Mikiri 保留 [MIT 声明](models/satori-3.0/MIKIRI-LICENSE.txt)。
 - 详细架构、权重校验（SHA-256）与能力边界见 [**MODEL_CARD.md**](MODEL_CARD.md)。
@@ -118,6 +108,7 @@ py -3.12 -m venv .venv
 
 ## 版本更新记录
 
+- **v5.4.2**　升级至 **Satori 3.1** 并新增 **macOS（Apple Silicon）原生支持**：采用维护者预编译的 `libmikiri_c.dylib`（CPU Accelerate），Mac 用户免装 Xcode、CMake 和 PyTorch，无需本地编译。Windows 与 macOS 同步切换至 Mikiri `c1d6fb4f` 引擎并接入纯策略 `outcome=False` 快路径（实测 CUDA 单局 **1.78×**、500 盘推演 **1.64×**、CPU **1.22×**），Windows 老用户自动复用 `models/satori-3.0/` 的 49.1 MiB 同哈希权重免重下。同步重构新手安装教程（Windows / macOS 分栏直达）。
 - **v5.4.1**　修复 Satori 3.0 将东风场按半庄编码评估的问题：全链路透传 `east_only` 局制至实时对局、悔棋恢复、雀魂/天凤牌谱复盘与补算、错题转何切及 500 盘推演，隔离东风/半庄会话池防串台；同步修正东风场东四 All Last 与西入/延长局教学判定、局制识别和存档元信息保留。
 - **v5.4**　修复庄家首摸、赤五与杠后回放中的记录偏差。存档、星标和标签一次写入索引，删除失败会提示。修复切题和开局时旧请求覆盖新状态的问题，推演意外中断后可继续下一项。改进旧版 PyTorch 的 CPU 回退和 Windows 启动修复。雀魂助手 v5.2 修复切换牌局时的响应乱序、下载超时和缓存过期后的重复请求。
 - **v5.3.3**：批量 CUDA Graph（何切 / 500 盘推演）捕获遇到可恢复异常时自动降级为 eager 推理，并在持久缓存分配与图捕获入口显式启用 `torch.inference_mode(False)` 防外层误嵌套；设置 `SATORI_DEVICE=cpu` / `dll` 时启动阶段跳过 PyTorch 预导入；加固 `更新失败修复.bat`，避免强检前忽略同名未跟踪冲突文件。

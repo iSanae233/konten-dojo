@@ -51,7 +51,7 @@ class InvalidGameAction(ValueError):
 
 
 def compute_q_rating(q_loss_sum: float, weight_sum: float) -> Optional[int]:
-    """Unified 0..100 Satori 3.0 Q-loss rating shared with review_paipu."""
+    """Unified 0..100 Satori 3.1 Q-loss rating shared with review_paipu."""
     return compute_play_score(q_loss_sum, weight_sum)
 
 
@@ -897,7 +897,7 @@ class GameSession:
 
         shanten, waits = compute_hand_shanten_waits(list(self.env.hands[h]), rules)
 
-        # 1) Live unified Satori 3.0 Q-loss rating & stats for right sidebar
+        # 1) Live unified Satori 3.1 Q-loss rating & stats for right sidebar
         d_h = self._round_eval["decisions"][h]
         cur_play_score = compute_q_rating(self._round_eval["q_loss_sum"][h], self._round_eval["weight_sum"][h]) if d_h > 0 else None
         hme = self._human_match_eval

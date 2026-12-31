@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-魂天道场 · Satori 3.0 牌谱全自动复盘引擎 (review_paipu.py)
+魂天道场 · Satori 3.1 牌谱全自动复盘引擎 (review_paipu.py)
 
 支持格式：
   1. 雀魂牌谱 JSON (魂天道场油猴脚本导出)
@@ -871,7 +871,7 @@ def load_paipu_bytes(raw_bytes: bytes) -> dict:
 
 
 # =====================================================================
-# 3. Satori 3.0 Evaluation + Exact 魂天道场 Play Score & Luck Score
+# 3. Satori 3.1 Evaluation + Exact 魂天道场 Play Score & Luck Score
 # =====================================================================
 _MARKERS = ("dora", "reach_accepted", "none")
 
@@ -1183,7 +1183,7 @@ def evaluate_all_seats(raw_or_game, model: Optional[SatoriModel] = None) -> dict
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="雀魂 / 天凤牌谱 Satori 3.0 全自动复盘工具")
+    parser = argparse.ArgumentParser(description="雀魂 / 天凤牌谱 Satori 3.1 全自动复盘工具")
     parser.add_argument("input", type=Path, help="牌谱文件路径（支持雀魂 JSON / 天凤 JSON / 天凤 .mjlog/.xml）")
     parser.add_argument("--seat", type=int, default=None, help="可选覆盖座位号 0-3（默认自动识别本家）")
     args = parser.parse_args()

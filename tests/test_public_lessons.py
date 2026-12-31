@@ -199,7 +199,7 @@ if os.getenv("DOJO_MODEL_TEST"):
                 with self.subTest(lesson=name):
                     events,seat,_ = example(name)
                     scores = model.evaluate_history(events, seat)
-                    self.assertEqual(scores["model_tag"], "satori-3.0")
+                    self.assertEqual(scores["model_tag"], "satori-3.1")
                     self.assertEqual(scores["actions"][0]["q"], 0.)
                     board = rotate_kyoku_state(reconstruct_kyoku_state(events), seat)
                     from backend.teaching.radar import build_teaching_axes

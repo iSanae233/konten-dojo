@@ -12,6 +12,7 @@ from riichienv import ActionType as AT
 
 from backend.ai.satori_actions import TILE_NAMES_37, resolve_legal, selected_row, tile136_to_mjai
 from backend.ai.satori_state import seat_rules
+from backend.ai.satori_config import torch_available
 from backend.ai.satori_engine import SatoriModel
 from backend.analysis.public_rollout import PublicRun
 from backend.analysis.public_worlds import PublicPosition
@@ -23,7 +24,7 @@ from backend.replay import paipu_store
 from backend.replay.review_paipu import _score_decision, evaluate_all_seats
 from backend.teaching.radar import build_teaching_axes
 
-CUDA = os.getenv("DOJO_CUDA_TEST") == "1"
+CUDA = os.getenv("DOJO_CUDA_TEST") == "1" and torch_available()
 AXES = {"speed", "shape", "win", "value", "safety", "control"}
 
 
@@ -391,7 +392,7 @@ class BackendE2E(unittest.TestCase):
             report = evaluate_all_seats(game, self.model)
             review.assert_called_once()
         print(f"four seats, {report['num_rounds']} hands, {time.perf_counter()-start:.3f}s")
-        self.assertEqual(report["model_tag"], "satori-3.0")
+        self.assertEqual(report["model_tag"], "satori-3.1")
         self.assertEqual(len(report["seats"]), 4)
         self.assertTrue(all(r["decisions"] > 0 for r in report["seats"]))
 

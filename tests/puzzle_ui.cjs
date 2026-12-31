@@ -19,7 +19,8 @@ async function run(browser) {
     assert.equal(await card.locator("details").count(),0);
     assert.equal(await page.locator("#pzAnswerPanel .hint-item:visible").count(), 0);
     assert.doesNotMatch(await card.innerText(), /盘推演中| Q |同摸|下一巡|待牌见尽 \d/);
-    assert((await bar.locator(".pz-diff-bar-txt").innerText()).length < 100);
+    assert((await bar.locator(".pz-ai-lead").innerText()).length < 100);
+    assert(await bar.locator(".pz-ai-list li.has-tag").count() <= 2);
     const rows = bar.locator(".pz-choice");
     const options = await page.evaluate(() => puzzleDisplayList(pzData, getPickedOptionObj()));
     assert.equal(await rows.count(), options.length);
@@ -30,7 +31,8 @@ async function run(browser) {
     const picked = rows.filter({hasText:/同选|你选/});
     assert.equal(await picked.count(), 1);
     assert(await page.locator("#pzCardTitle").isHidden());
-    assert.equal(await bar.locator(".pz-score-head b").innerText(), "Satori 3.0 推荐度");
+    const model = await page.evaluate(() => formatModelName(pzData.model_tag));
+    assert.equal(await bar.locator(".pz-score-head b").innerText(), model + " 推荐度");
     assert(await card.evaluate(el => [el, el.closest(".side-card"), el.querySelector(".pz-diff-bar")]
       .every(node => getComputedStyle(node).borderLeftWidth === "0px" && getComputedStyle(node).paddingLeft === "0px")));
     assert(await rows.evaluateAll(items => items.every(row => row.scrollWidth <= row.clientWidth+1)));
@@ -57,7 +59,8 @@ async function run(browser) {
   await answered();
   assert.match(await bar.innerText(), /同选/);
   await compact();
-  assert.equal(await bar.locator(".pz-score-row").nth(1).getAttribute("aria-pressed"),"true");
+  const contrast = await page.evaluate(() => comparisonMove(pzData, getPickedOptionObj()).action_id);
+  assert.equal(await bar.locator('[data-compare][aria-pressed="true"]').getAttribute("data-compare"),String(contrast));
   const stableText = () => bar.locator(".pz-scores,.pz-diff-bar-txt,.pz-hand-diagram,.pz-radar").allInnerTexts();
   const original = await stableText();
   await page.locator("#pzRevealBtn").click();
@@ -75,20 +78,25 @@ async function run(browser) {
   await answered();
   await compact();
   assert.equal(await bar.locator(".pz-ai-theme").innerText(), "· 牌效推进");
-  assert.deepEqual(await bar.locator(".pz-ai-tag.warn").allTextContents(), ["代价","风险"]);
+  assert.deepEqual(await bar.locator(".pz-ai-tag.warn").allTextContents(), ["代价"]);
   assert.equal(await bar.locator(".pz-score-shape").first().innerText(), "1向听·15枚");
   assert.deepEqual(await bar.locator(".pz-score-action small").allTextContents(), ["A","D","C","B"]);
   assert.deepEqual(await bar.locator(".pz-score-weight strong").allTextContents(), ["40.8%","24.2%","18.2%","16.8%"]);
   assert.match(await bar.innerText(), /六万.*三筒、六筒.*雀头/);
+  assert.match(await bar.innerText(), /听口[^]*5\.9.*4\.7/);
   assert.equal(await bar.locator(".pz-scores ~ .pz-diff-bar-txt ~ .pz-hand-diagram").count(),1);
   const radar = card.locator(".pz-radar");
   assert.equal(await radar.count(),0);
   const risks = bar.locator(".pz-score-row .pz-cut-risk");
   assert.equal(await radar.locator(".pz-cut-risk").count(),0);
-  assert.deepEqual(await risks.allTextContents(), ["即铳 0.9%","即铳 4.4%","即铳 0.5%","即铳 3.9%"]);
+  assert.equal(await risks.count(), 0);
+  assert.deepEqual(await page.evaluate(() => pzData.ranked.map(o => rateText(o.p_deal_in_now))),
+    ["0.9%","4.4%","0.5%","3.9%"]);
   await bar.locator(".pz-score-row").nth(2).click();
 
-  assert.deepEqual(await risks.allTextContents(), ["即铳 0.9%","即铳 4.4%","即铳 0.5%","即铳 3.9%"]);
+  assert.equal(await risks.count(), 0);
+  assert.deepEqual(await page.evaluate(() => pzData.ranked.map(o => rateText(o.p_deal_in_now))),
+    ["0.9%","4.4%","0.5%","3.9%"]);
   assert.equal(await page.locator("#pzDeepBtn").count(),0);
   await checkWidth();
   console.log("PASS saved Satori 2.0 demo without legacy radar");
@@ -155,7 +163,7 @@ async function run(browser) {
   reach.self.hand[9] = "4s";
   reach.satori_options[0] = {...reach.satori_options[0], action_idx:120, action_id:404, p_deal_in_now:.031, label: "立直·切 三索", mjai_type:"reach", pai:"3s"};
   await restore(reach);
-  assert.equal(await bar.locator(".pz-cut-risk").first().innerText(),"即铳 3.1%");
+  assert.equal(await page.evaluate(() => pzData.ranked[0].p_deal_in_now), .031);
   assert.match(await bar.locator(".pz-choice").first().innerText(), /立直/);
   assert.match(await bar.innerText(), /默听.*无役/);
   await checkWidth();
@@ -175,13 +183,11 @@ async function run(browser) {
   const count = await page.evaluate(() => pzData.ranked.length + 1);
   assert.equal(payload.user_choice.letter, String.fromCharCode(64 + count));
   assert.equal(payload.schema, "konten-dojo-v3");
-  assert.equal(payload.model, "satori-3.0");
+  assert.equal(payload.model, "satori-3.1");
   assert.equal(payload.satori_options.length, count);
   assert.equal(await bar.locator(".pz-choice").count(), count);
-  const risksShown = payload.satori_options.filter(o => ["dahai","reach"].includes(o.mjai_type))
-    .map(o => o.p_deal_in_now).filter(Number.isFinite);
-  assert.equal(await bar.locator(".pz-cut-risk").count(),
-    risksShown.length);
+  assert.equal(await bar.locator(".pz-cut-risk").count(), 0);
+  assert.equal(await bar.locator(".pz-public-metric").filter({hasText:"即铳率"}).count(), 1);
   assert.match(await bar.locator(".pz-choice").last().innerText(), /你选/);
   await checkWidth();
   assert(await page.evaluate(()=>!pzData.analysis && !pzData.n_rollouts));

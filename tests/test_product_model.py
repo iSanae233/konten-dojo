@@ -1,7 +1,9 @@
 """Exercise the shipped model across the public menu, live game and saved review."""
 import json
+from importlib.util import find_spec
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -30,7 +32,7 @@ class StartupContract(unittest.IsolatedAsyncioTestCase):
                 launcher.main()
                 get.assert_not_called()
                 run.assert_called_once_with(server.app, host="127.0.0.1", port=8765)
-                if expected:
+                if expected and sys.platform != "darwin" and find_spec("torch") is not None:
                     thread.assert_called_once_with(target=launcher._preimport_torch,
                                                    name="torch-import", daemon=True)
                     thread.return_value.start.assert_called_once()
@@ -137,7 +139,7 @@ class SatoriIntegration(unittest.TestCase):
                 self.assertTrue(all(s["decisions"]>0 for s in report["seats"]))
                 key = report["archived_id"]
                 entry,raw = store.load_entry_bytes(key)
-                entry.pop("model_tag")
+                entry["model_tag"] = "satori-3.0"
                 store._save_index_unlocked([entry])
                 self.assertNotIn("overall_play",server.api_paipu_list()["entries"][0])
                 refreshed = server.api_review_saved(key)["entry"]

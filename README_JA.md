@@ -1,65 +1,55 @@
 <div align="center">
   <img src="docs/logo.svg" width="54" alt="Konten Dojo" />
-  <h1>魂天道場 v5.4.1 (Konten Dojo)</h1>
-  <p>Satori 3.0 で何切るを解き、四人麻雀を打ち、雀魂や天鳳の牌譜を検討するローカルアプリ</p>
+  <h1>魂天道場 v5.4.2 (Konten Dojo)</h1>
+  <p>Satori 3.1 で何切るを解き、四人麻雀を打ち、雀魂や天鳳の牌譜を検討するローカルアプリ</p>
   <p>
     <a href="README.md">简体中文</a> · <strong>日本語</strong> ·
-    <a href="docs/GUIDE.md">Windows セットアップガイド（中国語）</a>
+    <a href="docs/GUIDE.md">セットアップガイド（中国語）</a>
   </p>
 </div>
 
-魂天道場は **ローカル AI 道場** と **魂天道场·雀魂助手 v5.2** の 2 つで動作します。下の 3 ステップに沿って進めると、練習から雀魂の牌譜検討までまとめて使えます。
+魂天道場は **ローカル AI 道場** と **魂天道场·雀魂助手 v5.2.1** の 2 つで動作し、**Windows** と **macOS（Apple Silicon）** に対応しています。
 
-> **v5.4.1**　東風戦が半荘として評価される問題を全経路で修正し、対局・牌譜検討・何切る変換・500 局推演・オーラス解説まで東風ルールに対応しました。
+> **v5.4.2 · Satori 3.1**：Apple Silicon（M1–M4）にネイティブ対応しました（**PyTorch・CMake・Xcode 不要**）。両プラットフォームで Mikiri `c1d6fb4f` と純粋な方策推論の高速パスを導入し、実測で CUDA 500 局推演 **1.64×**・単局 **1.78×**・CPU **1.22×** に高速化しています。Windows の既存ユーザーは `models/satori-3.0/` を残しておけば 49.1 MiB の重みを自動再利用し、再ダウンロード不要です。
+>
+> *公開準備中：Windows / macOS 両配布物の SHA-256 を確定するまで、現在の起動スクリプトは更新と読み込みを安全に停止します。*
 
-## Windows でのインストールと起動
+## クイックスタート
 
-### ステップ 1　必要なソフトを準備する
+### Windows（3 ステップ）
 
-1. [Python 3.12](https://www.python.org/downloads/release/python-31210/) の Windows installer (64-bit) を選び、`Add python.exe to PATH` にチェックを入れてインストールします。
-2. [Git for Windows](https://git-scm.com/downloads/win) を標準設定でインストールします。
-3. 雀魂を遊ぶブラウザーに [Tampermonkey](https://www.tampermonkey.net/) を追加し、拡張機能の詳細画面で「ユーザースクリプトを許可する」を有効にします。
-
-### ステップ 2　コマンドを 1 つずつ実行して環境を構築し、道場を起動する
-
-書き込み可能なフォルダーで PowerShell を開き、初回のみ次のコマンドを **上から 1 行ずつ** 実行してください。
-
-1. **リポジトリを取得**（ミラーが繋がらない場合は `https://gh-proxy.com/` を外してください）
+1. **必要なソフトを入れる**：[Python 3.12（64-bit）](https://www.python.org/downloads/release/python-31210/)（**`Add python.exe to PATH` を必ずチェック**）、[Git for Windows](https://git-scm.com/downloads/win)（標準設定）、[Tampermonkey](https://www.tampermonkey.net/)（拡張機能の詳細で「ユーザースクリプトを許可する」を有効化）。
+2. **環境を作って起動する**：書き込み可能なフォルダーで PowerShell を開き、上から 1 行ずつ実行します（ミラーが繋がらない場合は `https://gh-proxy.com/` を外してください）。
 
 ```powershell
 git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git
-```
-
-2. **フォルダーに移動**
-
-```powershell
 cd konten-dojo
-```
-
-3. **仮想環境を作成**
-
-```powershell
 py -3.12 -m venv .venv
-```
-
-4. **CUDA 版 PyTorch を導入（NVIDIA GPU 版のみ実行、CPU 版はスキップ）**
-
-```powershell
+# NVIDIA GPU のみ実行。CPU 版・不明な場合はスキップ
 .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
-```
-
-5. **依存パッケージを導入**
-
-```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 
-作成された `konten-dojo` フォルダーで [启动魂天道场.bat](启动魂天道场.bat) をダブルクリックします。起動時に更新を確認し、初回は Satori 3.0 の重みを自動でダウンロードして検証します。[ローカル道場](http://127.0.0.1:8765) が開いたら、利用中はターミナルを開いたままにしてください。次回からは同じ起動ファイルをダブルクリックするだけです。
+完了したら **`启动魂天道场.bat`** をダブルクリックします（初回は Satori 3.1 を自動検証・取得）。[ローカル道場](http://127.0.0.1:8765) が開いたら、利用中はターミナルを開いたままにしてください。
 
-### ステップ 3　魂天道场·雀魂助手 v5.2 をインストールする
+3. **雀魂助手 v5.2.1 を入れる**：道場起動後に [**ローカルから直接インストール**](http://127.0.0.1:8765/konten-dojo.user.js)（予備：[GitHub Pages](https://iqichen.github.io/konten-dojo/konten-dojo.user.js)）→ Tampermonkey で「インストール」→ 雀魂を再読み込みし、金色の「王」アイコンに **本地在线** と表示されれば完了です。
 
-1. 道場を起動したあと、[**ローカルから直接インストール**](http://127.0.0.1:8765/konten-dojo.user.js) するのが一番スムーズです（PC 内から直接読み込むため外部ネットワーク不要）。予備のオンライン入口として [GitHub Pages](https://iqichen.github.io/konten-dojo/konten-dojo.user.js) も用意しています。
-2. Tampermonkey で「インストール」を押してブラウザー版の雀魂を再読み込みし、金色の「王」アイコンから「本地在线」が見えれば準備完了です。
+### macOS（Apple Silicon・3 ステップ）
+
+> M1 / M2 / M3 / M4 などの Apple Silicon Mac に対応。CPU と Accelerate を使用し、**Xcode・CMake・PyTorch の導入や手元ビルドは不要**です。Intel Mac、Rosetta、MPS は対象外です。
+
+1. **必要なソフトを入れる**：[Python 3.12（macOS universal2）](https://www.python.org/downloads/release/python-31210/) と [Tampermonkey](https://www.tampermonkey.net/)（「ユーザースクリプトを許可する」を有効化）。
+2. **環境を作って起動する**：「ターミナル」で上から順に実行します。
+
+```bash
+git clone https://gh-proxy.com/https://github.com/iqichen/konten-dojo.git
+cd konten-dojo
+python3.12 -m venv .venv
+```
+
+完了したら **`启动魂天道场.command`** をダブルクリックします（初回は軽量な依存関係と Mac 専用モデルを自動導入）。次回からは同じファイルをダブルクリックするだけです。
+
+3. **雀魂助手 v5.2.1 を入れる**：Windows と同じく [**ローカルから直接インストール**](http://127.0.0.1:8765/konten-dojo.user.js) して雀魂を再読み込みします。
 
 ## 主な機能
 
@@ -81,7 +71,7 @@ py -3.12 -m venv .venv
 - 「古玉金印」の演出では自分（席 0）の鳴き・立直に印が付き、槓ドラ表示牌が 3D でめくれ、立直棒とともに `-1000` が浮かびます。直前の捨て牌が光り、聴牌・フリテンは淡い明滅で知らせます。
 - 精算前の 800ms にロン・ツモの印を表示し、放銃牌・槍槓の対象牌・ツモ牌を強調します。複数ロンは同時に表示し、流局は銀灰色の印で告知します。満貫以上は金色の横印が現れ、裏ドラ表示牌が順にめくれ、終局時は首位が光ります。
 
-### 牌谱（牌譜）と魂天道场·雀魂助手 v5.2
+### 牌谱（牌譜）と魂天道场·雀魂助手 v5.2.1
 
 ![雀魂助手の対局後の検討画面](docs/review.jpg)
 
@@ -92,6 +82,7 @@ py -3.12 -m venv .venv
 
 ## 更新履歴（主な変更）
 
+- **v5.4.2**　**Satori 3.1** へ更新し、**macOS（Apple Silicon）ネイティブ対応**を追加。事前ビルド済み `libmikiri_c.dylib`（CPU Accelerate）により、Xcode・CMake・PyTorch や手元ビルドが不要になりました。両プラットフォームで Mikiri `c1d6fb4f` と純粋な方策推論の高速パス（`outcome=False`）を導入し、実測で CUDA 単局 **1.78×**・500 局推演 **1.64×**・CPU **1.22×** に高速化。Windows の既存ユーザーは `models/satori-3.0/` の 49.1 MiB の重みを自動再利用して再ダウンロードを回避します。セットアップガイドも Windows / macOS 別に刷新しました。
 - **v5.4.1**　Satori 3.0 が東風戦を半荘として評価していた不具合を修正。対局・待った復元・雀魂／天鳳の牌譜検討と再評価・ミス集からの何切る変換・500 局シミュレーションまで `east_only` を一貫して引き継ぎ、セッションプールの混在も防止しました。東風戦の東 4 局オーラスや西入・延長局の解説判定、対局形式の識別、保存メタデータの保持も修正しています。
 - **v5.4**　親の第一ツモ、赤牌、カン後の牌譜復元を修正。保存データとお気に入り、タグを一度に索引へ反映し、削除失敗時は通知します。出題や対局開始時に古い応答で画面が戻る問題を修正し、シミュレーションが中断しても次の処理に進めるようにしました。旧版 PyTorch の CPU 切り替えと Windows の起動修復を改善。雀魂助手 v5.2 では牌譜切り替え時の応答順、ダウンロードのタイムアウト、キャッシュ期限切れ後の再試行を修正しました。
 - **v5.3.3**：バッチ CUDA Graph（何切・500 局推演）のキャプチャで回復可能な例外が発生した場合に同幅のまま eager 推論へ自動フォールバックし、永続キャッシュ確保とグラフ取得を明示的に `torch.inference_mode(False)` で保護。`SATORI_DEVICE=cpu` / `dll` 指定時は起動時の PyTorch 先行インポートをスキップし、`更新失败修复.bat` が未追跡の競合ファイルを上書きしないよう強化しました。
@@ -126,7 +117,7 @@ py -3.12 -m venv .venv
 
 ## モデルの由来とライセンス
 
-Satori 3.0 は Miai / Mikiri FTT を使い、各席から見える牌譜を順に処理します。標準はラス回避の C。PyTorch BF16 CUDA が使えない場合は公式 C++ DLL で CPU 推論に切り替えます。速・形は牌効率から、和・番・守・控はモデルから算出します。各軸は 0〜100 点です。相手別の放銃確率、放銃時の平均失点、立直・ダマ・副露別の和了確率も確認できます。
+Satori 3.1 は行動選択だけが必要なシミュレーションで結果予測を省略します。ヒント・検討・採点では従来どおり結果も計算します。Miai / Mikiri FTT を使い、各席から見える牌譜を順に処理します。標準はラス回避の C。Windows で PyTorch BF16 CUDA が使えない場合は同梱の C++ DLL で CPU 推論に切り替えます。速・形は牌効率から、和・番・守・控はモデルから算出します。各軸は 0〜100 点です。相手別の放銃確率、放銃時の平均失点、立直・ダマ・副露別の和了確率も確認できます。
 
 [Miai Mahjong by nanomena](https://riichi.miai.moe/) · Copyright (c) 2026 nanomena。未変更の重みには [Miai Model License 1.0](models/satori-3.0/MODEL-LICENSE.txt)、Mikiri には [MIT ライセンス](models/satori-3.0/MIKIRI-LICENSE.txt) が適用されます。[モデルの仕様](MODEL_CARD.md)
 
