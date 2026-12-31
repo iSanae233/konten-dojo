@@ -12,9 +12,9 @@ DEFAULT_BOT: Final = "C"
 
 WIN_RELEASE_TAG: Final = MODEL_TAG
 MACOS_RELEASE_TAG: Final = f"{MODEL_TAG}-macos-arm64"
-# Both pins require manual review of the native CI artifacts.
-WIN_BUNDLE_SHA256: Final = ""
-MACOS_BUNDLE_SHA256: Final = ""
+# Both pins are verified from GitHub Actions run 52870809351.
+WIN_BUNDLE_SHA256: Final = "641691fd57eb98f8e242021d3edf1e0c8cb4dffedb1f1a4902aa131bc465b964"
+MACOS_BUNDLE_SHA256: Final = "318bed0ed2ef4657809b83d175e725b0171d013b2364c20ec563772f5258686e"
 
 
 def platform_bundle_spec(system=None, machine=None):

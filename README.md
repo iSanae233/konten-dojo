@@ -15,8 +15,6 @@
 魂天道场包含 **本地 AI 道场** 与 **魂天道场·雀魂助手 v5.2.1**，支持 **Windows** 与 **macOS（Apple Silicon）**，按下面 3 步就能一起用上练牌与赛后复盘。
 
 > **v5.4.2 · Satori 3.1**：新增 Apple Silicon（M1–M4）原生支持，**免装 PyTorch、CMake 和 Xcode**；Windows 与 macOS 同步升级 Mikiri `c1d6fb4f` 引擎并上线纯策略快路径（实测 CUDA 500 盘推演快 **1.64×**、单局快 **1.78×**、CPU 快 **1.22×**）。Windows 老用户保留 `models/satori-3.0/` 即可自动复用 49.1 MiB 旧权重，无需重下。
->
-> *发布前状态：双平台 `Satori 3.1` 正式 Release 摘要待 CI 构建核对后固定；当前版本会安全拦截未认证的下载与加载。*
 
 ## 快速安装与启动
 

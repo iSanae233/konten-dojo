@@ -22,7 +22,7 @@ Copyright (c) 2026 nanomena
 
 运行 `python auto_update.py --weights-only`。更新器先验证 `SHA256SUMS` 的 SHA-256，再逐项校验模型、配置、代码、原生库与授权文件。两平台的牌谱和 API 均使用 `satori-3.1`。旧牌谱可在牌谱库点「重评」。
 
-- Windows x64 使用 `satori-3.1` 和 `libmikiri_c.dll`，Apple Silicon 使用 `satori-3.1-macos-arm64` 和 `libmikiri_c.dylib`。
+- Windows x64 使用 `satori-3.1`（`libmikiri_c.dll`，`BUNDLE_SHA256`: `641691fd57eb98f8e242021d3edf1e0c8cb4dffedb1f1a4902aa131bc465b964`）；Apple Silicon 使用 `satori-3.1-macos-arm64`（`libmikiri_c.dylib`，`BUNDLE_SHA256`: `318bed0ed2ef4657809b83d175e725b0171d013b2364c20ec563772f5258686e`）。
 - 原始权重的 SHA-256 为 `18fcb4e40aab77cb4d652614c27719f87ad446c97b5a6a218fa3cb1c30ef6a69`。Windows 可从 `models/satori-3.0/` 自动复制匹配的文件，节省 49.1 MiB 下载。
 - 离线包解压到 `models/<发布标签>/`，`BUNDLE_SHA256.txt` 留在目录外。若 Gatekeeper 拦截，确认来源与校验结果后可运行 `xattr -dr com.apple.quarantine models/satori-3.1-macos-arm64`。
 
